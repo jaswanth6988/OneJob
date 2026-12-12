@@ -47,6 +47,7 @@ class JobResponse(BaseModel):
     tags: List[str]
     is_priority_company: bool
     discovered_at: datetime
+    is_demo: bool = False
     expires_at: Optional[datetime]
     created_at: datetime
     updated_at: datetime

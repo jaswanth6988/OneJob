@@ -15,7 +15,7 @@ class AdzunaConnector(BaseJobConnector):
     Requires ADZUNA_APP_ID and ADZUNA_APP_KEY in env or config
     """
     
-    def __init__(self, app_id: str = None, app_key: str = None, country: str = "us"):
+    def __init__(self, app_id: str = None, app_key: str = None, country: str = "in"):
         self.app_id = app_id or os.environ.get("ADZUNA_APP_ID")
         self.app_key = app_key or os.environ.get("ADZUNA_APP_KEY")
         self.country = country
@@ -45,7 +45,7 @@ class AdzunaConnector(BaseJobConnector):
         }
         
         if keywords:
-            params["what"] = " ".join(keywords)
+            params["what"] = keywords[0]
         if location:
             params["where"] = location
         # If remote_only is requested, we can try to append 'remote' to keywords
@@ -64,6 +64,7 @@ class AdzunaConnector(BaseJobConnector):
                     
             except Exception as e:
                 logger.error(f"Error fetching from {self.source_name}: {e}")
+                raise
 
     def normalize_job(self, raw_job: Dict) -> JobPosting:
         title = raw_job.get("title", "Unknown Title")
@@ -80,7 +81,7 @@ class AdzunaConnector(BaseJobConnector):
         salary_max = raw_job.get("salary_max")
         salary_range = None
         if salary_min or salary_max:
-            salary_range = f"${int(salary_min) if salary_min else 0} - ${int(salary_max) if salary_max else '?'}"
+            salary_range = f"{'₹' if self.country == 'in' else '$'}{int(salary_min) if salary_min else 0} - ${int(salary_max) if salary_max else '?'}"
             
         return JobPosting(
             source_name=self.source_name,

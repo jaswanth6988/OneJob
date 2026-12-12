@@ -62,6 +62,7 @@ class RemoteOKConnector(BaseJobConnector):
                     yield job
             except Exception as e:
                 logger.error(f"Error fetching from {self.source_name}: {e}")
+                raise
 
     def normalize_job(self, raw_job: Dict) -> JobPosting:
         # RemoteOK uses tags, we map them to skills

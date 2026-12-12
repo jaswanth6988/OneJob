@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { 
@@ -28,37 +28,41 @@ export default function ApplicationsPage() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<string>("ALL");
 
+  const [page,setPage]=useState(1);
+  const [stats,setStats]=useState({total:0,submitted:0,active:0,manual:0,counts:{} as Record<string,number>});
+  const latest=useRef(0);
   const fetchApplications = async () => {
+    const request=++latest.current;
     setError("");
     try {
-      const res = await api.applications.list(filter !== "ALL" ? filter : undefined);
+      const query=new URLSearchParams({limit:"50",offset:String((page-1)*50)});
+      if(filter!=="ALL")query.set("status",filter);
+      const [res,summary]=await Promise.all([api.get<any>("/applications?"+query),api.get<any>("/applications/stats")]);
+      if(request!==latest.current)return;
+      setStats(summary.data);
       setApplications(res.data || []);
     } catch (e) {
+      if(request!==latest.current)return;
       setError(e instanceof Error ? e.message : "Unable to load applications");
     } finally {
-      setLoading(false);
+      if(request===latest.current)setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchApplications();
-  }, [filter]);
+    return ()=>{latest.current++};
+  }, [filter,page]);
 
-  // Separate polling effect — auto-refresh every 5s if any app is in progress
   useEffect(() => {
-    const timer = setInterval(() => {
-      setApplications(current => {
-        if (current.some((a: any) => a.status === "QUEUED" || a.status === "APPLYING")) {
-          fetchApplications();
-        }
-        return current;
-      });
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [filter]);
+    if(!stats.active)return;
+    const timer=setInterval(fetchApplications,5000);
+    return ()=>clearInterval(timer);
+  },[filter,page,stats.active]);
 
   const getStatusBadge = (status: string) => {
     switch (status) {
+      case "SELF_REPORTED": return <Badge>Applied · reported by you</Badge>;
       case "DRY_RUN_COMPLETE": return <Badge variant="info">Dry run complete · not submitted</Badge>;
       case "SUBMITTED":
         return <Badge className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30 flex items-center gap-1.5"><CheckCircle className="w-3.5 h-3.5" /> Verified / Submitted</Badge>;
@@ -75,21 +79,16 @@ export default function ApplicationsPage() {
     }
   };
 
-  const stats = {
-    total: applications.length,
-    submitted: applications.filter(a => a.status === "SUBMITTED").length,
-    active: applications.filter(a => a.status === "QUEUED" || a.status === "APPLYING").length,
-    manual: applications.filter(a => a.status === "REQUIRES_MANUAL_INTERVENTION" || a.status === "FAILED").length,
-  };
+  const filteredTotal=filter==="ALL"?stats.total:(stats.counts[filter]||0);
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {error && <div className="notice error" role="alert">{error}<button onClick={fetchApplications}>Retry</button></div>}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-white tracking-tight">AI Applications Tracker</h1>
+          <h1 className="text-3xl font-bold text-white tracking-tight">Applications</h1>
           <p className="text-slate-400 mt-1">
-            Monitor real-time browser auto-submissions, review visual proof screenshots, and inspect Gemini answer transcripts.
+            Track applications you recorded, confirmed submissions, and attempts that need a check.
           </p>
         </div>
         <button 
@@ -108,7 +107,7 @@ export default function ApplicationsPage() {
           <p className="text-3xl font-bold text-white mt-1">{stats.total}</p>
         </Card>
         <Card className="p-5 bg-emerald-500/10 border-emerald-500/20 backdrop-blur-md">
-          <p className="text-sm font-medium text-emerald-400">Verified / Completed</p>
+          <p className="text-sm font-medium text-emerald-400">Submitted</p>
           <p className="text-3xl font-bold text-emerald-300 mt-1">{stats.submitted}</p>
         </Card>
         <Card className="p-5 bg-blue-500/10 border-blue-500/20 backdrop-blur-md">
@@ -123,10 +122,10 @@ export default function ApplicationsPage() {
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap gap-2 pb-2 border-b border-slate-800">
-        {["ALL", "SUBMITTED", "APPLYING", "QUEUED", "REQUIRES_MANUAL_INTERVENTION", "FAILED"].map((tab) => (
+        {["ALL", "SELF_REPORTED", "SUBMITTED", "DRY_RUN_COMPLETE", "APPLYING", "QUEUED", "REQUIRES_MANUAL_INTERVENTION", "FAILED"].map((tab) => (
           <button
             key={tab}
-            onClick={() => setFilter(tab)}
+            onClick={() => {setPage(1);setFilter(tab)}}
             className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
               filter === tab
                 ? "bg-blue-600 text-white shadow-md shadow-blue-500/20"
@@ -152,7 +151,7 @@ export default function ApplicationsPage() {
           </div>
           <h3 className="text-xl font-medium text-white mb-2">No application records found</h3>
           <p className="text-slate-400 max-w-sm mb-6">
-            You have not started any AI auto-applications in this category yet. Visit the Job Discovery tab to click "1-Click AI Apply" on your top matches!
+            When you apply on an employer site, record it from the opening to see it here.
           </p>
           <a href="/jobs" className="px-6 py-2.5 rounded-lg bg-gradient-to-r from-blue-600 to-purple-600 text-white font-semibold hover:shadow-lg hover:shadow-blue-500/25 transition-all duration-200">
             Discover & Apply to Jobs
@@ -164,7 +163,7 @@ export default function ApplicationsPage() {
             <Card key={app._id} className="p-5 bg-slate-800/50 border-slate-700 hover:border-slate-600 transition-colors flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div className="space-y-2">
                 <div className="flex items-center gap-3 flex-wrap">
-                  <span className="font-semibold text-white text-lg tracking-tight">Application #{app._id.slice(-6)}</span>
+                  <span className="font-semibold text-white text-lg tracking-tight">{app.job_title || "Application"} · {app.company || "Employer"}</span>
                   {getStatusBadge(app.status)}
                   <Badge variant="outline" className="border-slate-600 bg-slate-900/80 text-slate-300 text-xs">
                     Mode: {app.mode}
@@ -195,6 +194,7 @@ export default function ApplicationsPage() {
       )}
 
       {/* Auditor & Screenshots Modal */}
+      {filteredTotal>50&&<nav className="pagination" aria-label="Application pages"><button className="secondary" disabled={page===1} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page} of {Math.ceil(filteredTotal/50)}</span><button className="secondary" disabled={page*50>=filteredTotal} onClick={()=>setPage(p=>p+1)}>Next</button></nav>}
       {selectedApp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-in fade-in duration-200">
           <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl relative">

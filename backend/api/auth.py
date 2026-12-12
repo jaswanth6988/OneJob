@@ -1,3 +1,5 @@
+from asyncio import to_thread
+from pymongo.errors import DuplicateKeyError
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from backend.models.user import UserProfile
@@ -16,13 +18,17 @@ async def register(user_in: UserCreate):
             detail="The user with this email already exists in the system.",
         )
     
-    hashed_password = get_password_hash(user_in.password)
+    hashed_password = await to_thread(get_password_hash, user_in.password)
     user = UserProfile(
         email=user_in.email,
         hashed_password=hashed_password,
+        preferred_locations=["India"],
         name=user_in.name
     )
-    await user.insert()
+    try:
+        await user.insert()
+    except DuplicateKeyError:
+        raise HTTPException(409, "An account with this email already exists.")
     
     return APIResponse(
         success=True,
@@ -32,8 +38,8 @@ async def register(user_in: UserCreate):
 
 @router.post("/login", response_model=TokenResponse)
 async def login(form_data: OAuth2PasswordRequestForm = Depends()):
-    user = await UserProfile.find_one(UserProfile.email == form_data.username)
-    if not user or not verify_password(form_data.password, user.hashed_password):
+    user = await UserProfile.find_one(UserProfile.email == form_data.username.strip())
+    if not user or len(form_data.password.encode()) > 72 or not await to_thread(verify_password, form_data.password, user.hashed_password):
         raise HTTPException(status_code=400, detail="Incorrect email or password")
     elif not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")

@@ -16,14 +16,14 @@ async def _async_score_new_jobs(user_id: str = None):
         await close_db()
         return 0
     # 1. Get the requesting account's active resumes
-    active_resumes = await Resume.find(Resume.is_active == True, {"user_id": user.to_ref()}).to_list()
+    active_resumes = await Resume.find(Resume.is_active == True, {"user_id": user.to_ref()}).sort("-created_at").limit(1).to_list()
     if not active_resumes:
         logger.warning("No active resumes found. Skipping scoring.")
         await close_db()
         return 0
 
     # 2. Get all NEW jobs (limit to 50 at a time to prevent timeout)
-    new_jobs = await JobPosting.find({f"user_matches.{user_id}": {"$exists": False}}).limit(50).to_list()
+    new_jobs = await JobPosting.find({"$or": [{f"user_matches.{user_id}": {"$exists": False}}, {f"user_matches.{user_id}.status": "NEW"}]}).limit(50).to_list()
     
     if not new_jobs:
         logger.info("No NEW jobs to score.")
@@ -35,7 +35,7 @@ async def _async_score_new_jobs(user_id: str = None):
         logger.info(f"Scoring job: {job.title} at {job.company}")
         try:
             # Score it
-            updated_job = await ai_matcher.score_job(job, active_resumes)
+            updated_job = await ai_matcher.score_job(job, active_resumes, user)
             # Save it back
             await JobPosting.find_one(JobPosting.id == job.id).update({"$set": {f"user_matches.{user_id}": {"score": updated_job.score, "match_result": updated_job.match_result, "status": updated_job.status}}})
             scored_count += 1

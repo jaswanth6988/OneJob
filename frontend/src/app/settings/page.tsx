@@ -68,7 +68,7 @@ export default function SettingsPage() {
     api.get<any>("/preferences").then(r => {
       setPrefs(r.data || {});
       setLoading(false);
-    }).catch(() => setLoading(false));
+    }).catch(e => {setError(e.message);setLoading(false)});
   }, []);
 
   const set = (key: string, val: any) => setPrefs((p: any) => ({ ...p, [key]: val }));
@@ -79,17 +79,18 @@ export default function SettingsPage() {
       await api.put("/preferences", prefs);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not save changes"); }
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save changes");return false; }
     finally { setSaving(false); }
   };
 
   const triggerCrawl = async () => {
     setCrawling(true); setCrawlMsg("");
     try {
-      await save(); // Save prefs first so crawler picks them up
+      if (!await save()) return;
       await api.post("/jobs/crawl", {});
       setCrawlMsg("Discovery queued. Results depend on worker availability and source responses.");
-    } catch (e) { setCrawlMsg("Failed to start crawl. Is Celery worker running?"); }
+    } catch (e) { setCrawlMsg(e instanceof Error ? e.message : "Could not start discovery."); }
     finally { setCrawling(false); }
   };
 

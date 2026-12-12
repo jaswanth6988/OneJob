@@ -1,4 +1,7 @@
 import logging
+import re
+from backend.services.eligibility import CITY_ALIASES, contains
+from backend.services.recommendations import shortlist
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -40,6 +43,19 @@ async def chat(
     request: ChatRequest,
     current_user: UserProfile = Depends(get_current_user)
 ):
+    message = request.message.strip()
+    if re.search(r"\b(companies|employers|openings|vacancies|shortlist|internships|jobs|hiring)\b|where (?:can|should) i apply", message, re.I):
+        city = next((city for city, aliases in CITY_ALIASES.items() if any(contains(message, a) for a in aliases)), None)
+        places = re.search(r"\bin\s+([A-Za-z][A-Za-z -]{1,35}?)(?=[?.,!]|$|\s+(?:for|with|that|and|or|as)\b)", message, re.I)
+        if not city and places:
+            city = places[1].strip()
+        role = next((r for r in ("data engineer", "data analyst", "software engineer", "security", "frontend", "backend", "data", "software", "AI") if contains(message, r)), None)
+        band = "intern" if re.search(r"\binternships?\b", message, re.I) else "fresher" if re.search(r"fresher|no (?:prior )?experience", message, re.I) else "early" if re.search(r"graduate|entry.level|junior|0[-–]2", message, re.I) else None
+        result = await shortlist(current_user, role=role, location=city, experience=band, page_size=5)
+        target = ", ".join(result["roles"] + result["locations"]) or "your saved target"
+        reply = (f'{result["total"]} matching openings for {target}. Showing the highest-ranked first.'
+                 if result["total"] else f'No matching openings for {target} in the current catalogue. You can change your target or refresh discovery in Find jobs.')
+        return APIResponse(data={"reply": reply, "openings": result["items"]})
     if not settings.GEMINI_API_KEY:
         raise HTTPException(status_code=503, detail="AI unavailable: GEMINI_API_KEY not configured.")
 

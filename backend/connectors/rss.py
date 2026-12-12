@@ -31,6 +31,8 @@ class RssConnector(BaseJobConnector):
                 response.raise_for_status()
                 
                 soup = BeautifulSoup(response.content, "xml")
+                if soup.find("rss") is None and soup.find("rdf:RDF") is None:
+                    raise ValueError("Source did not return an RSS feed")
                 items = soup.find_all("item")[:limit]
                 for item in items:
                     title = item.find("title").text if item.find("title") else ""
@@ -48,6 +50,7 @@ class RssConnector(BaseJobConnector):
                     }
             except Exception as e:
                 logger.error(f"{self._name} RSS fetch error: {e}")
+                raise
 
     def normalize_job(self, raw_job: Dict) -> JobPosting:
         import html

@@ -1,34 +1,17 @@
-# Architecture and verification map
+# OneJob architecture
 
-## Modules
+The Next.js client calls FastAPI through a same-origin proxy. Authentication issues access and refresh tokens. Candidate preferences, résumé ownership, bookmarks, and application history are scoped by account. The API and application worker share the résumé and screenshot storage volume.
 
-- `frontend/src/app`: route-level screens; `components`: shared controls and layout; `lib/api.ts`: same-origin API client and single-flight session refresh.
-- `backend/api`: authenticated HTTP endpoints and account ownership checks.
-- `backend/models`: MongoDB persistence; `schemas`: request/response contracts.
-- `backend/services`: parsing, explainable rating, evidence retrieval, AI matching and coaching.
-- `backend/connectors`: source-specific ingestion adapters.
-- `backend/automation/policy.py`: independently testable readiness and profile mapping.
-- `backend/automation/engine.py`: browser form execution, request destination checks, dry-run and confirmation handling.
-- `backend/workers`: queued background tasks with account-specific record resolution.
+## From source to shortlist
 
-## Important behavior
+The Celery crawler imports source records into MongoDB. Each connector supplies identity, title, employer, location and application route. The job manager normalizes experience and skills, retains source and freshness fields, and updates a stable posting ID. Full employer-board snapshots also close removed openings. Per-source results are stored in the discovery collection.
 
-The application worker atomically claims a queued attempt before execution. Redelivery does not repeat a claimed attempt. If execution is interrupted, manual review is required rather than blind retry. A dry run is `DRY_RUN_COMPLETE`, never `SUBMITTED`. Submission text detection is a conservative generic adapter, not proof of compatibility with every ATS. Unknown forms, authentication and CAPTCHA require handoff. Duplicate preflight checks reduce duplicate requests but are not a cross-request transaction; production deployment still needs a unique active-attempt constraint or distributed lock.
+The shortlist service applies the candidate's target role, geography, and experience tier, then orders eligible rows by skills shared with the latest active résumé, geographic fit, freshness and a stable ID. Missing experience is an explicit search tier. Search and career chat call the same service. Detailed model-generated analysis is a separate optional operation.
 
-Resume evidence retrieval uses deterministic lexical passage ranking, with stable passage references. This is lightweight retrieval grounding, not embeddings or a vector database. LangChain/LangGraph were not added solely to increase framework count. The explicit API/worker/state separation remains readable; a persistent graph orchestrator can replace it when workflow branching warrants the dependency.
+## Application states
 
-## Gates
+Opening an employer URL does not create a submission. A candidate can explicitly record an external application once. Assisted applications require an active résumé and pass preflight before entering the queue. A worker claims each queued attempt once. An ambiguous result after a submit click requires manual review. Dry runs have their own terminal state.
 
-- 38 automated API/service cases passed in the current suite.
-- Next.js production build/type checking passed with the final API session-refresh change.
-- MongoDB API behavior uses mongomock-motor in tests. No real MongoDB/Redis services were available in the execution host.
-- Browser preview remains blocked by managed launcher/Next CLI incompatibility; visual quality is implemented but not browser-verified.
-- Live Gemini, source crawling, and third-party submissions remain unverified without service credentials and permitted test targets.
+## Operation
 
-## Changes in this iteration
-
-A 17-part implementation plan, redesigned overview and real onboarding metrics, profile persistence, private resume evidence grounding, source-aware deduplication, application readiness checks, real identity mapping, distinct dry-run status, confirmation-based submission classification, destination request filtering, worker account isolation, redelivery claim protection, screening-answer honesty, and session renewal.
-
-## Remaining release work
-
-Do not describe this as 90% production-complete: no defensible denominator or live acceptance result exists. Remaining major gates include real browser regression tests and accessibility checks, production database/queue integration, source connector acceptance, per-ATS adapter testing, schema-validated AI evaluations, dependency security audit, password reset/email verification, rate limiting, transactional application deduplication, operational monitoring, deployment configuration and incident recovery.
+The persistent deployment uses MongoDB, Redis, a Celery worker and Beat. Health checks expose catalogue refresh time and storage mode. The optional in-memory demo runs in one API process and has its own labeled records. Setup and verification commands are in the README.

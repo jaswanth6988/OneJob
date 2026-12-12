@@ -9,6 +9,8 @@ import { api } from '@/lib/api';
 import Link from 'next/link';
 
 export default function ResumesPage() {
+  const [message,setMessage]=useState("");
+  const [uploadError,setUploadError]=useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [resumes, setResumes] = useState<any[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -22,7 +24,7 @@ export default function ResumesPage() {
         setResumes(res.data || []);
       }
     } catch (e) {
-      console.error('Failed to fetch resumes:', e);
+      setUploadError(e instanceof Error ? e.message : 'Could not load résumés.');
     }
   };
 
@@ -46,15 +48,16 @@ export default function ResumesPage() {
 
   const handleFileUpload = async (file: File) => {
     if (!file) return;
-    setUploading(true);
+    setUploading(true); setUploadError(""); setMessage("");
     try {
       // Send file to the backend parsing endpoint
-      await api.resumes.uploadResume(file, file.name.split('.')[0] || 'My Resume', 'v1', 'General');
+      const result = await api.resumes.uploadResume(file, file.name.split('.')[0] || 'My Resume', 'v1', 'General');
+      setMessage("Résumé ready. " + ((result.data?.skills || []).slice(0,8).join(", ") || "Review the extracted details") + ".");
       // Refresh list
       await fetchResumes();
     } catch (e) {
       console.error('Upload failed:', e);
-      alert('Failed to upload resume. Make sure it is a PDF or DOCX.');
+      setUploadError(e instanceof Error ? e.message : 'Upload failed. Try a text-based PDF or DOCX.');
     } finally {
       setUploading(false);
     }
@@ -69,6 +72,8 @@ export default function ResumesPage() {
         </div>
       </div>
 
+      {uploadError && <p className="notice" role="alert">{uploadError}</p>}
+      {message && <div className="notice" role="status">{message} <Link className="primary" href="/jobs">Find jobs for this résumé</Link></div>}
       <Card 
         className={`p-10 border-2 border-dashed transition-all duration-300 flex flex-col items-center justify-center text-center relative ${
           isDragging ? 'border-blue-500 bg-blue-500/5' : 'border-slate-700 bg-slate-900/50 hover:border-slate-500'
@@ -84,7 +89,7 @@ export default function ResumesPage() {
         }}
       >
         <input 
-          type="file" 
+          type="file" aria-label="Upload résumé"
           accept=".pdf,.docx"
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
           onChange={(e) => {
@@ -98,10 +103,10 @@ export default function ResumesPage() {
           <UploadCloud className={`h-8 w-8 ${uploading ? 'text-slate-500 animate-pulse' : 'text-blue-400'}`} />
         </div>
         <h3 className="text-lg font-semibold text-white mb-2">
-          {uploading ? 'Uploading and parsing with AI...' : 'Click to upload or drag and drop'}
+          {uploading ? 'Reading your résumé…' : 'Click to upload or drag and drop'}
         </h3>
         <p className="text-slate-400 text-sm max-w-sm mb-6">
-          PDF, DOCX up to 5MB. Our AI will automatically extract your experience and skills.
+          Text-based PDF or DOCX, up to 10 MB. Review the extracted skills before searching.
         </p>
         <Button disabled={uploading}>
           {uploading ? 'Processing...' : 'Select File'}

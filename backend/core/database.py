@@ -1,6 +1,5 @@
-import os
-import json
 import logging
+from datetime import timedelta
 from typing import Any
 import motor.motor_asyncio
 from beanie import init_beanie
@@ -23,7 +22,7 @@ class Database:
 db = Database()
 
 async def init_db() -> None:
-    """Initialize the MongoDB connection and Beanie ODM, falling back to in-memory mock if live Mongo is unavailable."""
+    """Initialize persistent storage, or an explicitly selected disposable demo."""
     if db.client is not None:
         return
     models = [
@@ -34,68 +33,60 @@ async def init_db() -> None:
         ManualReviewItem,
         AIEventLog,
     ]
-    try:
-        client = motor.motor_asyncio.AsyncIOMotorClient(
-            settings.MONGO_URL,
-            serverSelectionTimeoutMS=2000
-        )
-        await client.admin.command("ping")
-        db.client = client
-        await init_beanie(
-            database=db.client[settings.MONGO_DB],
-            document_models=models,
-        )
-        logger.info(f"Connected to live MongoDB at {settings.MONGO_URL}")
-    except Exception as exc:
-        logger.warning(f"Live MongoDB not reachable ({exc}). Falling back to in-memory MongoDB mock (mongomock_motor).")
+    if settings.DEMO_MODE:
+        if settings.APP_ENV.lower() == "production":
+            raise RuntimeError("Demo mode requires a development environment")
         from mongomock_motor import AsyncMongoMockClient
-        db.client = AsyncMongoMockClient()
-        await init_beanie(
-            database=db.client[settings.MONGO_DB],
-            document_models=models,
-        )
-        await _seed_mock_jobs_if_empty()
-
-async def _seed_mock_jobs_if_empty():
+        client = AsyncMongoMockClient()
+    else:
+        client = motor.motor_asyncio.AsyncIOMotorClient(settings.MONGO_URL, serverSelectionTimeoutMS=3000)
     try:
-        user = await UserProfile.find_one(UserProfile.email == "demo@example.com")
-        if not user:
-            from backend.core.security import get_password_hash
-            user = UserProfile(
-                email="demo@example.com",
-                hashed_password=get_password_hash("Password123!"),
-                name="Demo User"
-            )
-            await user.insert()
-            logger.info("Seeded default demo user (demo@example.com)")
+        if not settings.DEMO_MODE:
+            await client.admin.command("ping")
+        await init_beanie(database=client[settings.MONGO_DB], document_models=models)
+        db.client = client
+        if settings.DEMO_MODE:
+            await _seed_demo()
+        else:
+            await _upgrade_existing_jobs()
+    except Exception:
+        client.close()
+        db.client = None
+        raise
 
-        count = await JobPosting.count()
-        if count == 0:
-            test_json_path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                "test.json"
-            )
-            if os.path.exists(test_json_path):
-                from backend.connectors.remoteok import RemoteOKConnector
-                connector = RemoteOKConnector()
-                with open(test_json_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                jobs_to_insert = []
-                for raw in data:
-                    if raw.get("id") and raw.get("position") and raw.get("company"):
-                        job = connector.normalize_job(raw)
-                        jobs_to_insert.append(job)
-                if jobs_to_insert:
-                    await JobPosting.insert_many(jobs_to_insert)
-                    logger.info(f"Seeded {len(jobs_to_insert)} mock job postings into in-memory database.")
-    except Exception as e:
-        logger.warning(f"Error seeding mock jobs: {e}")
 
-async def close_db() -> None:
-    """Close the MongoDB connection."""
-    if db.client:
+async def _upgrade_existing_jobs():
+    from backend.services.eligibility import enrich
+    collection = JobPosting.get_motor_collection()
+    async for job in JobPosting.find({"eligibility_version": {"$ne": 3}}):
+        enrich(job)
+        # Old rows have no source-check timestamp. Age them out until refreshed.
+        expiry = job.expires_at or job.updated_at + timedelta(days=7)
+        await collection.update_one({"_id": job.id, "updated_at": job.updated_at}, {"$set": {
+            "expires_at": expiry,
+            "seniority_level": job.seniority_level, "skills_required": job.skills_required,
+            "normalized_fields": job.normalized_fields, "eligibility_version": 3}})
+
+
+async def _seed_demo():
+    from backend.services.eligibility import enrich
+    examples = [
+        ("Graduate Software Engineer", "Hyderabad", "HYBRID", "Python and SQL. Freshers welcome."),
+        ("Junior Data Analyst", "Remote, India", "REMOTE", "SQL and Excel. 0–2 years of experience."),
+        ("Software Engineering Intern", "Bengaluru", "ONSITE", "Python internship for current students."),
+        ("Senior Backend Engineer", "Hyderabad", "HYBRID", "Python. Minimum 5 years of experience."),
+    ]
+    for i, (title, city, mode, detail) in enumerate(examples):
+        await enrich(JobPosting(source_name="Demo catalogue", source_job_id=str(i), title=title,
+                    company="Example employer", location=city, remote_type=mode, description=detail,
+                    url="", is_demo=True, duplicate_key=f"demo:{i}")).insert()
+
+
+async def close_db():
+    if db.client is not None:
         db.client.close()
+        db.client = None
+
 
 def get_database():
-    """Dependency to get the database instance."""
     return db.client[settings.MONGO_DB]

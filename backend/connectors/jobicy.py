@@ -35,6 +35,7 @@ class JobicyConnector(BaseJobConnector):
                     yield job
             except Exception as e:
                 logger.error(f"Jobicy fetch error: {e}")
+                raise
 
     def normalize_job(self, raw_job: Dict) -> JobPosting:
         import html
