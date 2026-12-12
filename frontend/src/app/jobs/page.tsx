@@ -1,33 +1,472 @@
-'use client';
-import { useEffect, useState, useRef, FormEvent } from 'react';
-import Link from 'next/link';
-import { Search, MapPin, Bookmark, SlidersHorizontal, X, RefreshCw, BriefcaseBusiness, Building2, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
-import { api } from '@/lib/api';
-type Job={_id?:string;id?:string;title:string;company:string;location?:string;remote_type:string;salary_range?:string;seniority_level?:string;skills_required:string[];source_name:string;discovered_at:string;score:number};
-type Filters=Record<string,string>;
-const defaults:Filters={search:'',location:'',company:'',skills:'',source:'',remote_type:'',seniority:'',industry:'',posted_days:'',salary_only:'',saved:'',sort_by:'latest',min_score:''};
-const labels:Record<string,string>={search:'Keyword',location:'Location',company:'Company',skills:'Skills',source:'Source',remote_type:'Work mode',seniority:'Experience level',industry:'Industry',posted_days:'Discovered within',salary_only:'Salary disclosed',saved:'Saved jobs',min_score:'Minimum score'};
-export default function JobsPage(){
- const [filters,setFilters]=useState<Filters>(defaults),[initialized,setInitialized]=useState(false),[page,setPage]=useState(1),[jobs,setJobs]=useState<Job[]>([]),[total,setTotal]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[mobile,setMobile]=useState(false),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false);
- const [facets,setFacets]=useState<{sources:string[];seniority:string[];industries:string[]}>({sources:[],seniority:[],industries:[]}),[saved,setSaved]=useState<string[]>([]),[saving,setSaving]=useState<string[]>([]),[searches,setSearches]=useState<{name:string;filters:Filters}[]>([]),[account,setAccount]=useState(''); const timer=useRef<ReturnType<typeof setTimeout>|null>(null);
- useEffect(()=>{const read=()=>{const q=new URLSearchParams(location.search);setFilters(Object.fromEntries(Object.keys(defaults).map(k=>[k,q.get(k)||defaults[k]])));setPage(Math.max(1,Number(q.get('page'))||1));setInitialized(true)};read();window.addEventListener('popstate',read);api.get<any>('/auth/me').then(r=>{const id=r.data?._id||r.data?.id;setAccount(id);try{setSearches(JSON.parse(localStorage.getItem(`onejob-searches-${id}`)||'[]'))}catch{}}).catch(()=>{});return()=>{window.removeEventListener('popstate',read);if(timer.current)clearTimeout(timer.current)}},[]);
- useEffect(()=>{api.get<any>('/jobs/facets').then(r=>{setFacets(r.data);setSaved(r.data.saved_jobs||[])}).catch(()=>{})},[refresh]);
- useEffect(()=>{if(!initialized)return;let active=true;setLoading(true);setError('');const q=new URLSearchParams();Object.entries(filters).forEach(([k,v])=>{if(v)q.set(k,v)});q.set('page',String(page));q.set('page_size','12');history.replaceState(null,'',`/jobs?${q}`);const timeout=setTimeout(()=>{api.get<any>(`/jobs?${q}`).then(r=>{if(active){setJobs(r.data.items);setTotal(r.data.total)}}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)})},250);return()=>{active=false;clearTimeout(timeout)}},[filters,page,initialized,refresh]);
- const change=(key:string,value:string)=>{setFilters(f=>({...f,[key]:value}));setPage(1)};
- const reset=()=>{setFilters(defaults);setPage(1)};
- async function toggleSave(id:string){if(saving.includes(id))return;setSaving(s=>[...s,id]);try{if(saved.includes(id)){await api.delete(`/jobs/${id}/save`);setSaved(s=>s.filter(x=>x!==id));if(filters.saved)setRefresh(n=>n+1)}else{await api.put(`/jobs/${id}/save`,{});setSaved(s=>[...s,id])}}catch(e){setNotice(e instanceof Error?e.message:'Unable to save job')}finally{setSaving(s=>s.filter(x=>x!==id))}}
- async function discover(){setBusy(true);setNotice('');try{const r=await api.post<any>('/jobs/crawl',{search:filters.search||null});setNotice('Discovery queued. Existing jobs remain available while sources refresh.');const start=Date.now();const poll=async()=>{try{const state=await api.get<any>(`/jobs/crawl/status/${r.data}`);if(state.data==='SUCCESS'){setBusy(false);setNotice('Discovery finished. Results refreshed.');setRefresh(n=>n+1)}else if(['FAILURE','REVOKED'].includes(state.data)){setBusy(false);setNotice('Discovery failed. Check source credentials and the worker.')}else if(Date.now()-start>120000){setBusy(false);setNotice('Discovery is still queued or running. Refresh results later; check that the worker is running.')}else timer.current=setTimeout(poll,3000)}catch{setBusy(false);setNotice('Could not check discovery status. Try refreshing results.')}};timer.current=setTimeout(poll,3000)}catch(e){setBusy(false);setNotice(e instanceof Error?e.message:'Discovery unavailable')}}
- function saveSearch(){if(!account)return;const name=[filters.search||'All roles',filters.location].filter(Boolean).join(' · ');const next=[{name,filters},...searches.filter(s=>JSON.stringify(s.filters)!==JSON.stringify(filters))].slice(0,8);setSearches(next);localStorage.setItem(`onejob-searches-${account}`,JSON.stringify(next));setNotice('Search saved in this browser. This does not create email alerts.')}
- const select=(key:string,values:[string,string][])=> <label className="filter-field" key={key}>{labels[key]}<select value={filters[key]} onChange={e=>change(key,e.target.value)}><option value="">Any</option>{values.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>;
- const active=Object.entries(filters).filter(([k,v])=>v&&k!=='sort_by');const pages=Math.ceil(total/12);
- return <div className="discovery"><header className="page-heading"><div><p className="eyebrow">MAKE YOUR NEXT MOVE</p><h1>Find your kind of work<span>.</span></h1><p className="muted">A focused search. A better shortlist. An opportunity that fits.</p></div><button className="secondary" disabled={busy} onClick={discover}><RefreshCw size={16} className={busy?'animate-spin':''}/>{busy?'Discovering…':'Discover new jobs'}</button></header>
- <form className="search-bar" onSubmit={(e:FormEvent)=>{e.preventDefault();setRefresh(n=>n+1)}}><label><Search size={20}/><input aria-label="Job title, company or skill" value={filters.search} onChange={e=>change('search',e.target.value)} placeholder="Job title, company or skill"/></label><label><MapPin size={20}/><input aria-label="Location" value={filters.location} onChange={e=>change('location',e.target.value)} placeholder="City, country or region"/></label><button className="primary">Search jobs</button></form>
- <div className="search-shortcuts"><span>Explore</span>{['React','Python','Software Engineer','Data Analyst'].map(x=><button key={x} onClick={()=>change('search',x)}>{x}</button>)}<button onClick={()=>change('saved',filters.saved?'':'true')} aria-pressed={!!filters.saved}><Bookmark size={14}/>Your saved jobs ({saved.length})</button></div>
- {notice&&<div className="notice" role="status">{notice}<button aria-label="Dismiss message" onClick={()=>setNotice('')}><X size={16}/></button></div>}
- <div className="jobs-layout"><aside className={`filter-panel ${mobile?'is-open':''}`}><div className="filter-heading"><h2><SlidersHorizontal size={17}/>All filters</h2><button className="text-button" onClick={reset}>Reset</button></div><p className="filter-help">Combine filters to narrow your search.</p>{select('remote_type',[['REMOTE','Remote'],['HYBRID','Hybrid'],['ONSITE','On-site'],['UNKNOWN','Not specified']])}{select('posted_days',[['1','Last 24 hours'],['3','Last 3 days'],['7','Last 7 days'],['30','Last 30 days']])}{select('min_score',[['85','85%+ AI match'],['90','90%+ AI match'],['75','75%+ AI match']])}{select('seniority',facets.seniority.map(x=>[x,x]))}{['company','skills'].map(k=><label key={k} className="filter-field">{labels[k]}<input value={filters[k]} onChange={e=>change(k,e.target.value)} placeholder={k==='skills'?'React, Python (all required)':'Company name'}/></label>)}{select('source',facets.sources.map(x=>[x,x]))}{select('industry',facets.industries.map(x=>[x,x]))}<label className="checkbox-field"><input type="checkbox" checked={!!filters.salary_only} onChange={e=>change('salary_only',e.target.checked?'true':'')}/>Salary disclosed</label><p className="filter-help">Experience and salary depend on what each source provides.</p><button className="secondary full" onClick={saveSearch} disabled={!account}><Bookmark size={16}/>Save this search</button>{searches.length>0&&<div className="saved-searches"><h3>Saved searches</h3>{searches.map((s,i)=><div key={i}><button onClick={()=>{setFilters(s.filters);setPage(1)}}>{s.name}</button><button aria-label={`Delete saved search ${s.name}`} onClick={()=>{const next=searches.filter((_,n)=>n!==i);setSearches(next);localStorage.setItem(`onejob-searches-${account}`,JSON.stringify(next))}}><X size={14}/></button></div>)}</div>}</aside>
- <section className="results" aria-label="Job results"><div className="results-toolbar"><div><h2>{loading?'Finding opportunities…':error?'Results unavailable':`${total.toLocaleString()} opportunities`}</h2><p className="muted">{filters.saved?'Your saved shortlist':'Find a role worth your next step'}</p></div><div><button className="mobile-filter secondary" onClick={()=>setMobile(!mobile)} aria-expanded={mobile}><SlidersHorizontal size={16}/>Filters</button><label className="sort-label">Sort by<select aria-label="Sort jobs" value={filters.sort_by} onChange={e=>change('sort_by',e.target.value)}><option value="latest">Newest discovered</option><option value="oldest">Oldest discovered</option><option value="company">Company A–Z</option></select></label></div></div>
- {active.length>0&&<div className="filter-chips">{active.map(([k,v])=><button key={k} onClick={()=>change(k,'')} aria-label={`Remove ${labels[k]||k} filter`}>{labels[k]||k}: {v==='true'?'Yes':v}<X size={13}/></button>)}<button onClick={reset}>Clear all</button></div>}
- {error?<div className="empty-state" role="alert"><h3>We couldn’t load your jobs</h3><p>{error}</p><button className="primary" onClick={()=>setRefresh(n=>n+1)}>Try again</button></div>:loading?<div aria-label="Loading jobs" role="status">{[1,2,3].map(x=><div className="job-skeleton" key={x}/>)}</div>:jobs.length===0?<div className="empty-state"><Search size={36}/><h3>{filters.saved?'Your shortlist starts here':'No roles match these filters yet'}</h3><p>{filters.saved?'Save interesting jobs to find them here.':'Try a broader title or location, remove a filter, or discover new jobs.'}</p><button className="primary" onClick={reset}>Explore all jobs</button></div>:<div className="job-list">{jobs.map(job=>{const id=job._id||job.id||'';return <article className="job-card" key={id}><div className="job-card-top"><div className="company-avatar">{job.company.slice(0,2).toUpperCase()}</div><div className="job-title"><p>{job.company}</p><Link href={`/jobs/${id}`}><h3>{job.title}</h3></Link></div><button className={`save-button ${saved.includes(id)?'saved':''}`} aria-label={`${saved.includes(id)?'Unsave':'Save'} ${job.title}`} aria-pressed={saved.includes(id)} disabled={saving.includes(id)} onClick={()=>toggleSave(id)}><Bookmark size={20} fill={saved.includes(id)?'currentColor':'none'}/></button></div><div className="job-meta"><span><MapPin size={15}/>{job.location||'Location not specified'}</span><span><Building2 size={15}/>{job.remote_type==='UNKNOWN'?'Work mode not specified':job.remote_type.toLowerCase()}</span>{job.seniority_level&&<span><BriefcaseBusiness size={15}/>{job.seniority_level}</span>}</div><p className="salary">{job.salary_range||'Salary not disclosed'}</p><div className="skill-tags">{(job.skills_required||[]).slice(0,5).map(s=><button key={s} onClick={()=>change('skills',s)}>{s}</button>)}</div><footer><span><Clock size={14}/>Discovered {new Date(job.discovered_at).toLocaleDateString(undefined,{month:'short',day:'numeric'})}<span className="source-name">via {job.source_name}</span></span><Link href={`/jobs/${id}`} className="details-link">View opportunity</Link></footer></article>})}</div>}
- {!loading&&!error&&pages>1&&<nav className="pagination" aria-label="Result pages"><button className="secondary" disabled={page<=1} onClick={()=>setPage(p=>p-1)}><ChevronLeft size={16}/>Previous</button><span>Page {page} of {pages}</span><button className="secondary" disabled={page>=pages} onClick={()=>setPage(p=>p+1)}>Next<ChevronRight size={16}/></button></nav>}
- </section></div></div>
+"use client";
+import { FormEvent, Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { Bookmark, Check, RefreshCw } from "lucide-react";
+import BoardSearch from "@/components/BoardSearch";
+import JobCatalogue from "@/components/JobCatalogue";
+import { api } from "@/lib/api";
+
+type Opening = {
+  id: string;
+  title: string;
+  company: string;
+  source: string;
+  reason: string;
+  demo: boolean;
+  checked_at: string | null;
+  posted_at: string | null;
+};
+type Shortlist = {
+  items: Opening[];
+  total: number;
+  inventory: number;
+  roles: string[];
+  locations: string[];
+  experience: string;
+  remote_india: boolean;
+  resume: string | null;
+};
+type Target = {
+  role: string;
+  location: string;
+  experience: string;
+  remote: boolean;
+};
+type Source = {
+  source: string;
+  state: string;
+  fetched?: number;
+  added?: number;
+  updated?: number;
+};
+type Report = { state: string; completed_at?: string; sources: Source[] };
+type Result<T> = { data: T };
+const bands = [
+  ["early", "Fresher / 0–2 years, including internships"],
+  ["fresher", "Freshers / no prior experience"],
+  ["intern", "Internships only"],
+  ["experienced", "Experienced roles"],
+  ["unknown", "Experience unspecified"],
+  ["any", "Any experience"],
+];
+const values = (input: string) =>
+  input
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+function MyJobs() {
+  const [target, setTarget] = useState<Target>({
+    role: "",
+    location: "",
+    experience: "early",
+    remote: false,
+  });
+  const [data, setData] = useState<Shortlist | null>(null);
+  const [page, setPage] = useState(1);
+  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<string[]>([]);
+  const [pending, setPending] = useState<string[]>([]);
+  const [report, setReport] = useState<Report | null>(null);
+  const [task, setTask] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [loadedTarget, setLoadedTarget] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    api
+      .get<Result<Shortlist>>("/jobs/shortlist?page=" + page)
+      .then(({ data: result }) => {
+        if (!active) return;
+        setData(result);
+        if (!loadedTarget) {
+          setTarget({
+            role: result.roles.join(", "),
+            location: result.locations.join(", "),
+            experience: result.experience,
+            remote: result.remote_india,
+          });
+          setLoadedTarget(true);
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [page, refresh]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get<Result<{ saved_jobs: string[] }>>("/jobs/facets")
+      .then((r) => {
+        if (active) setSaved(r.data.saved_jobs);
+      })
+      .catch(() => {});
+    api
+      .get<Result<Report>>("/jobs/discovery/latest")
+      .then((r) => {
+        if (active) setReport(r.data);
+      })
+      .catch(() => {
+        if (active) setReport(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!task) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const start = Date.now();
+    async function poll() {
+      try {
+        const { data: state } = await api.get<Result<string>>(
+          "/jobs/crawl/status/" + task,
+        );
+        if (!active) return;
+        if (["SUCCESS", "PARTIAL", "FAILURE", "REVOKED"].includes(state)) {
+          setNotice(
+            state === "SUCCESS"
+              ? "Sources refreshed."
+              : state === "PARTIAL"
+                ? "Some sources refreshed. See source status for details."
+                : "Refresh failed. Previously imported openings remain available.",
+          );
+          setRefresh((n) => n + 1);
+          setTask("");
+        } else if (Date.now() - start > 150000) {
+          setNotice(
+            "Discovery is still pending. Check source status again later.",
+          );
+          setTask("");
+        } else timer = setTimeout(poll, 2000);
+      } catch (e) {
+        if (active) {
+          setNotice((e as Error).message);
+          setTask("");
+        }
+      }
+    }
+    poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [task]);
+
+  async function updateTarget(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.put("/preferences", {
+        preferred_roles: values(target.role),
+        preferred_locations: values(target.location),
+        experience_target: target.experience,
+        include_remote_india: target.remote,
+      });
+      setPage(1);
+      setRefresh((n) => n + 1);
+      setNotice("Search preferences saved.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function discover() {
+    setStarting(true);
+    setNotice("");
+    try {
+      const result = await api.post<Result<string>>("/jobs/crawl", {
+        search: data?.roles[0],
+        location: data?.locations[0],
+      });
+      setTask(result.data);
+      setNotice("Checking job sources…");
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function toggle(id: string) {
+    setPending((p) => [...p, id]);
+    try {
+      if (saved.includes(id)) {
+        await api.delete("/jobs/" + id + "/save");
+        setSaved((p) => p.filter((x) => x !== id));
+      } else {
+        await api.put("/jobs/" + id + "/save", {});
+        setSaved((p) => [...p, id]);
+      }
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setPending((p) => p.filter((x) => x !== id));
+    }
+  }
+
+  return (
+    <div className="student-jobs">
+      <header className="page-heading">
+        <div>
+          <h1>Find jobs</h1>
+          <p className="muted">
+            {data?.resume
+              ? "Ranked using " + data.resume + "."
+              : "Choose a target to start. Upload a résumé to rank openings by your skills."}
+          </p>
+        </div>
+        <Link className="secondary" href="/resumes">
+          My résumés
+        </Link>
+      </header>
+      {report?.state === "demo" && (
+        <p className="notice">
+          Demo workspace · sample employers and openings. Data resets on
+          restart.
+        </p>
+      )}
+      <form onSubmit={updateTarget} className="target-panel">
+        <h2>Your search preferences</h2>
+        <div className="target-fields">
+          <label>
+            Target role
+            <input
+              placeholder="e.g. Software Engineer, Data Analyst"
+              value={target.role}
+              onChange={(e) => setTarget({ ...target, role: e.target.value })}
+            />
+          </label>
+          <label>
+            City or country
+            <input
+              placeholder="e.g. Hyderabad"
+              value={target.location}
+              onChange={(e) =>
+                setTarget({ ...target, location: e.target.value })
+              }
+            />
+          </label>
+          <label>
+            Experience
+            <select
+              value={target.experience}
+              onChange={(e) =>
+                setTarget({ ...target, experience: e.target.value })
+              }
+            >
+              {bands.map(([v, n]) => (
+                <option key={v} value={v}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="target-actions">
+          <label>
+            <input
+              type="checkbox"
+              checked={target.remote}
+              onChange={(e) =>
+                setTarget({ ...target, remote: e.target.checked })
+              }
+            />{" "}
+            Also include remote jobs open to India
+          </label>
+          <button className="primary" disabled={saving || !loadedTarget}>
+            {saving ? "Saving…" : "Show my matches"}
+          </button>
+        </div>
+      </form>
+      {notice && (
+        <p role="status" className="notice">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="notice">
+          {error}{" "}
+          <button
+            className="text-button"
+            onClick={() => setRefresh((n) => n + 1)}
+          >
+            Retry
+          </button>
+        </p>
+      )}
+      {data && <BoardSearch roles={data.roles} locations={data.locations}/>}
+      <section aria-label="Matching openings">
+        <div className="results-toolbar">
+          <div>
+            <h2>
+              {loading
+                ? "Finding matches…"
+                : data
+                  ? data.total + " matching openings"
+                  : "Shortlist unavailable"}
+            </h2>
+            {data && (
+              <p className="muted">
+                {[
+                  data.roles.join(", ") || "All roles",
+                  data.locations.join(", ") || "All locations",
+                  bands.find(([v]) => v === data.experience)?.[1],
+                ].join(" · ")}
+              </p>
+            )}
+          </div>
+          {report?.state !== "demo" && (
+            <button
+              className="secondary"
+              disabled={starting || !!task}
+              onClick={discover}
+            >
+              <RefreshCw size={15} />
+              {task ? "Refreshing…" : "Refresh sources"}
+            </button>
+          )}
+        </div>
+        {!loading && data && !data.items.length && (
+          <div className="empty-state">
+            <h3>
+              {data.inventory
+                ? "No openings match this target yet"
+                : "No current openings in the catalogue yet"}
+            </h3>
+            <p>
+              {data.inventory
+                ? "Try removing a role or city, or include India-eligible remote work."
+                : "Refresh sources to check employer boards."}
+            </p>
+          </div>
+        )}
+        {!loading &&
+          data?.items.map((job) => (
+            <article className="job-card" key={job.id}>
+              <div className="job-card-top">
+                <div className="job-title">
+                  <p>{job.company}</p>
+                  <Link href={"/jobs/" + job.id}>
+                    <h3>{job.title}</h3>
+                  </Link>
+                </div>
+                <button
+                  className="save-button"
+                  aria-label={
+                    (saved.includes(job.id) ? "Unsave " : "Save ") + job.title
+                  }
+                  aria-pressed={saved.includes(job.id)}
+                  disabled={pending.includes(job.id)}
+                  onClick={() => toggle(job.id)}
+                >
+                  {saved.includes(job.id) ? <Check /> : <Bookmark />}
+                </button>
+              </div>
+              <p className="match-reason">{job.reason}</p>
+              <footer>
+                <span>
+                  {job.source}
+                  {job.checked_at
+                    ? " · Last seen " +
+                      new Date(job.checked_at).toLocaleDateString()
+                    : ""}
+                </span>
+                <Link className="details-link" href={"/jobs/" + job.id}>
+                  View opening
+                </Link>
+              </footer>
+            </article>
+          ))}
+        {data && data.total > 12 && (
+          <nav className="pagination">
+            <button
+              className="secondary"
+              disabled={page === 1 || loading}
+              onClick={() => setPage((p) => p - 1)}
+            >
+              Previous
+            </button>
+            <span>Page {page}</span>
+            <button
+              className="secondary"
+              disabled={page * 12 >= data.total || loading}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+            </button>
+          </nav>
+        )}
+      </section>
+      <div className="target-actions">
+        <Link className="text-button" href="/jobs?view=all">
+          Browse all openings and advanced filters
+        </Link>
+        <Link className="text-button" href="/jobs?saved=true">
+          Saved jobs
+        </Link>
+      </div>
+      {report && report.state !== "demo" && (
+        <details className="source-status">
+          <summary>
+            Source status ·{" "}
+            {report.state === "never" ? "awaiting first import" : report.state}
+          </summary>
+          <p>
+            {report.completed_at
+              ? "Last completed " +
+                new Date(report.completed_at).toLocaleString()
+              : "No import has completed yet."}
+          </p>
+          <ul>
+            {report.sources.map((s) => (
+              <li key={s.source}>
+                {s.source} · {s.state}
+                {s.fetched !== undefined
+                  ? " · " +
+                    s.fetched +
+                    " fetched, " +
+                    s.added +
+                    " new, " +
+                    s.updated +
+                    " refreshed"
+                  : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+function JobsRoute() {
+  const query = useSearchParams();
+  return query.size ? <JobCatalogue /> : <MyJobs />;
+}
+export default function JobsPage() {
+  return (
+    <Suspense fallback={<p>Loading jobs…</p>}>
+      <JobsRoute />
+    </Suspense>
+  );
 }

@@ -48,9 +48,10 @@ class ApiClient {
     }
     if (!response.ok) {
       const error: ErrorResponse = await response.json().catch(() => ({ error: 'An error occurred' }));
-      if (response.status === 401 && typeof window !== 'undefined') { localStorage.removeItem('token'); window.dispatchEvent(new Event('auth-expired')); }
+      if (response.status === 401 && typeof window !== 'undefined') { localStorage.removeItem('token'); localStorage.removeItem('refresh_token'); window.dispatchEvent(new Event('auth-expired')); }
       const detail = error.detail;
-      throw new Error(typeof detail === 'string' ? detail : error.error || `Request failed (${response.status}). Please try again.`);
+      const validation = Array.isArray(detail) ? detail.map((item: {msg?:string})=>item.msg).filter(Boolean).join('. ') : '';
+      throw new Error(typeof detail === 'string' ? detail : validation || error.error || `Request failed (${response.status}). Please try again.`);
     }
     
     return response.status === 204 ? undefined as T : response.json();

@@ -49,6 +49,8 @@ class PlaywrightAutomationEngine:
             await application.save()
             return application
 
+        submit_attempted = False
+        page = None
         submitted_fields: Dict[str, Any] = {}
         ai_answers: List[Dict[str, str]] = []
         screenshots: List[str] = []
@@ -102,7 +104,11 @@ class PlaywrightAutomationEngine:
                 if await page.locator("input[type=password], iframe[src*=captcha], [class*=captcha]").count():
                     raise ValueError("Login or CAPTCHA requires manual completion")
                 # 2. Extract and match common inputs
-                inputs = await page.query_selector_all("input:not([type='hidden']):not([type='submit']):not([type='button']), textarea, select")
+                forms = page.locator("form").filter(has=page.locator("input[type=file]"))
+                if await forms.count() != 1:
+                    raise ValueError("Could not identify one résumé application form. Open the employer application.")
+                form = forms.first
+                inputs = await form.locator("input:not([type='hidden']):not([type='submit']):not([type='button']), textarea, select").element_handles()
                 logger.info(f"Found {len(inputs)} interactive form elements on page.")
 
                 for elem in inputs:
@@ -114,13 +120,8 @@ class PlaywrightAutomationEngine:
                         placeholder = await elem.evaluate("node => node.placeholder || ''")
                         aria_label = await elem.evaluate("node => node.getAttribute('aria-label') || ''")
 
-                        # Try to find associated <label>
-                        label_text = aria_label or placeholder
-                        if id_attr:
-                            label_elem = await page.query_selector(f"label[for='{id_attr}']")
-                            if label_elem:
-                                label_text = (await label_elem.inner_text()).strip()
-                        
+                        label_text = await elem.evaluate("node => node.labels?.[0]?.innerText?.trim() || ''")
+                        label_text = label_text or aria_label or placeholder
                         field_identifier = (label_text or name or id_attr).lower()
                         if not field_identifier:
                             continue
@@ -129,6 +130,8 @@ class PlaywrightAutomationEngine:
 
                         # Handle File Uploads (Resume / Cover Letter)
                         if input_type == "file":
+                            if not re.search(r"résumé|resume|\bcv\b", " ".join((field_identifier, name.lower(), id_attr.lower()))):
+                                continue
                             if resume and resume.file_path and os.path.exists(resume.file_path):
                                 logger.info(f"Uploading resume file: {resume.file_path}")
                                 await elem.set_input_files(resume.file_path)
@@ -154,9 +157,9 @@ class PlaywrightAutomationEngine:
                     except Exception as field_err:
                         logger.warning(f"Skipped filling element due to error: {field_err}")
 
-                if not submitted_fields:
+                if "Resume File" not in submitted_fields:
                     raise ValueError("No supported application fields were filled; open the application manually")
-                if await page.locator(":invalid").count():
+                if await form.locator(":invalid").count():
                     raise ValueError("Required form fields need manual review")
                 # 3. Take pre-submit verification screenshot
                 pre_submit_shot = await save_verification_screenshot(page, f"app_{application.id}_filled")
@@ -170,33 +173,35 @@ class PlaywrightAutomationEngine:
                     submitted_fields["Execution_Notice"] = "Dry-Run verification successful. Form filled without final button press."
                 else:
                     logger.info("LIVE Mode: Attempting to locate and press Submit button...")
-                    submit_btn = await page.query_selector("button[type='submit'], input[type='submit'], button:has-text('Submit'), button:has-text('Apply'), button:has-text('Send')")
-                    if submit_btn:
-                        await submit_btn.click()
-                        await asyncio.sleep(4) # Wait for confirmation message
+                    submit_buttons = form.get_by_role("button", name=re.compile(r"^(?:submit(?: application)?|apply(?: now)?|send application)$", re.I))
+                    if await submit_buttons.count() == 1:
+                        phrases = ["application has been submitted", "application received", "thank you for applying", "successfully submitted"]
+                        before = (await page.inner_text("body")).lower()
+                        new_phrases = [phrase for phrase in phrases if phrase not in before]
+                        submit_attempted = True
+                        await submit_buttons.click()
+                        await page.wait_for_function(
+                            "phrases => phrases.some(p => document.body.innerText.toLowerCase().includes(p))",
+                            arg=new_phrases, timeout=min(self.timeout_ms, 12000))
+                        application.status = ApplicationStatus.SUBMITTED
                         post_shot = await save_verification_screenshot(page, f"app_{application.id}_submitted")
                         if post_shot:
                             screenshots.append(post_shot)
-                        body_text = (await page.inner_text("body")).lower()
-                        confirmed = any(message in body_text for message in ["application has been submitted", "application received", "thank you for applying", "successfully submitted"])
-                        application.status = ApplicationStatus.SUBMITTED if confirmed else ApplicationStatus.REQUIRES_MANUAL_INTERVENTION
-                        if not confirmed:
-                            application.error_log = "Submit was clicked but confirmation was not observed. Review manually; do not retry blindly."
                     else:
                         logger.warning("Could not find unambiguous submit button. Requires manual verification.")
                         application.status = ApplicationStatus.REQUIRES_MANUAL_INTERVENTION
 
             except PlaywrightTimeout as te:
                 logger.error(f"Playwright timeout navigating or filling {target_url}: {te}")
-                application.status = ApplicationStatus.FAILED
-                application.error_log = f"Timeout error: {str(te)}"
+                application.status = ApplicationStatus.REQUIRES_MANUAL_INTERVENTION if submit_attempted else ApplicationStatus.FAILED
+                application.error_log = "Submission outcome uncertain. Check with the employer before trying again." if submit_attempted else f"Timeout error: {te}"
                 if browser and page:
                     err_shot = await save_verification_screenshot(page, f"app_{application.id}_timeout")
                     if err_shot:
                         screenshots.append(err_shot)
             except Exception as ex:
                 logger.error(f"Unexpected automation error on {target_url}: {ex}", exc_info=True)
-                application.status = ApplicationStatus.FAILED
+                application.status = ApplicationStatus.REQUIRES_MANUAL_INTERVENTION if submit_attempted else ApplicationStatus.FAILED
                 application.error_log = f"Automation exception: {str(ex)}"
             finally:
                 if browser:
@@ -208,6 +213,8 @@ class PlaywrightAutomationEngine:
         application.completed_at = datetime.now(timezone.utc)
         application.updated_at = datetime.now(timezone.utc)
         
+        if application.status in (ApplicationStatus.FAILED, ApplicationStatus.DRY_RUN_COMPLETE):
+            application.attempt_key = None
         await application.save()
         logger.info(f"Automation execution complete for Application {application.id}. Status: {application.status}")
         return application

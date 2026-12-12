@@ -49,9 +49,14 @@ class JobPosting(Document):
     is_priority_company: bool = False
     
     discovered_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    eligibility_version: int = 0
+    last_seen_at: Optional[datetime] = None
+    posted_at: Optional[datetime] = None
+    is_demo: bool = False
     expires_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Settings:
         name = "jobs"
+        indexes = ["seniority_level", "expires_at", "source_name"]

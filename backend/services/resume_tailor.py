@@ -75,7 +75,14 @@ Return a strict JSON object with EXACTLY these fields:
             return self._fallback_response(resume, job)
 
     def _fallback_response(self, resume: Resume, job: JobPosting) -> Dict[str, Any]:
-        raise ValueError("AI provider unavailable or returned invalid output. No score was generated; please retry.")
+        if not resume or not job:
+            raise ValueError("A résumé and opening are required")
+        from backend.services.eligibility import skills_in
+        mentioned = sorted(set(job.skills_required + skills_in(job.description)))
+        known = {s.casefold() for s in resume.skills}
+        return {"method": "skills", "skills_to_highlight": [s for s in mentioned if s.casefold() in known],
+                "keyword_gaps": [s for s in mentioned if s.casefold() not in known],
+                "overall_advice": "This comparison uses the skills in your résumé and this listing. Add examples only for skills you have used."}
 
 
 resume_tailor = ResumeTailorService()

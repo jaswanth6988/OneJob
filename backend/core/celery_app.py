@@ -11,6 +11,9 @@ celery_app = Celery(
 )
 
 celery_app.conf.update(
+    broker_connection_timeout=2,
+    task_publish_retry=False,
+    broker_transport_options={"socket_connect_timeout": 2, "socket_timeout": 2},
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
@@ -40,3 +43,12 @@ def run_async(coro):
         return loop.run_until_complete(coro)
     finally:
         loop.close()
+
+def worker_available():
+    from redis import Redis
+    try:
+        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1) as redis:
+            redis.ping()
+        return bool(celery_app.control.inspect(timeout=1).ping())
+    except Exception:
+        return False

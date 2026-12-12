@@ -73,7 +73,7 @@ class LinkedInConnector(BaseJobConnector):
                         if primary_kw != "software engineer":
                             if primary_kw not in title.lower() and primary_kw not in company.lower():
                                 continue
-                    job_location = location_elem.text.strip() if location_elem else loc
+                    job_location = location_elem.text.strip() if location_elem else ""
                     link = link_elem.get('href', '').split('?')[0]  # Remove tracking params
                     
                     # Extract Job ID from URL if possible (e.g. ...-1234567890?...)
@@ -90,6 +90,7 @@ class LinkedInConnector(BaseJobConnector):
                     
             except Exception as e:
                 logger.error(f"Error scraping LinkedIn: {e}")
+                raise
 
     def normalize_job(self, raw_job: Dict) -> JobPosting:
         title = raw_job.get("title", "")

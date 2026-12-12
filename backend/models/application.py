@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 from enum import Enum
+from pymongo import IndexModel
 from pydantic import Field
 from beanie import Document, Indexed, Link
 
@@ -9,6 +10,7 @@ from backend.models.job import JobPosting
 from backend.models.resume import Resume
 
 class ApplicationStatus(str, Enum):
+    SELF_REPORTED = "SELF_REPORTED"
     QUEUED = "QUEUED"
     APPLYING = "APPLYING"
     SUBMITTED = "SUBMITTED"
@@ -25,6 +27,7 @@ class JobApplication(Document):
     company: str = ""
     status: ApplicationStatus = ApplicationStatus.QUEUED
     mode: str = "DRY_RUN"  # Options: DRY_RUN, LIVE
+    attempt_key: Optional[str] = None
     apply_url: str = ""
     
     submitted_fields: Dict[str, Any] = Field(default_factory=dict)
@@ -39,3 +42,5 @@ class JobApplication(Document):
 
     class Settings:
         name = "job_applications"
+        indexes = [IndexModel([("attempt_key", 1)], unique=True,
+                              partialFilterExpression={"attempt_key": {"$type": "string"}})]

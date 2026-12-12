@@ -1,66 +1,101 @@
-import logging
-from typing import List, Optional
-from datetime import datetime, timezone
-import re
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from hashlib import sha256
+from backend.models.job import JobPosting
+from backend.services.eligibility import enrich
 
-from backend.models.job import JobPosting, JobStatus
-from backend.connectors.base import BaseJobConnector
 
-logger = logging.getLogger(__name__)
+def posting_date(raw):
+    for key in (
+        "date",
+        "publication_date",
+        "pubDate",
+        "pub_date",
+        "created",
+        "pub_date_zoned",
+    ):
+        value = raw.get(key)
+        if not isinstance(value, str):
+            continue
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                return parsedate_to_datetime(value)
+            except (ValueError, TypeError):
+                continue
+    return None
+
 
 class JobManagerService:
-    """
-    Handles normalization, deduplication, and saving of jobs fetched from connectors.
-    """
-    def __init__(self):
-        pass
+    async def save_jobs_from_connector(self, connector, keywords=None, location=None):
+        counts = {
+            "source": connector.source_name,
+            "fetched": 0,
+            "added": 0,
+            "updated": 0,
+            "invalid": 0,
+        }
+        collection = JobPosting.get_motor_collection()
+        now = datetime.now(timezone.utc)
+        async for raw in connector.fetch_jobs(keywords=keywords, location=location):
+            counts["fetched"] += 1
+            try:
+                job = enrich(connector.normalize_job(raw))
+                if not job.title.strip() or not job.url.startswith(
+                    ("https://", "http://")
+                ):
+                    raise ValueError("Missing title or source link")
+            except (KeyError, TypeError, ValueError):
+                counts["invalid"] += 1
+                continue
+            key = f"{job.source_name}:{job.source_job_id or job.url}"
+            job.duplicate_key = key
+            job.posted_at = job.posted_at or posting_date(raw)
+            job.updated_at = job.last_seen_at = now
+            job.expires_at = job.expires_at or now + timedelta(days=7)
+            fields = job.model_dump(
+                exclude={
+                    "id",
+                    "score",
+                    "status",
+                    "match_result",
+                    "user_matches",
+                    "created_at",
+                    "discovered_at",
+                }
+            )
+            fields["eligibility_version"] = 2
+            # Preserve bookmarks and historical records when refreshing pre-upgrade rows.
+            existing = await collection.find_one({"duplicate_key": key}, {"_id": 1})
+            from bson import ObjectId
 
-    def generate_duplicate_key(self, company: str, title: str) -> str:
-        """
-        Generates a unique key to prevent saving the same job multiple times.
-        Strips special characters and lowercases.
-        """
-        def slugify(text: str) -> str:
-            text = text.lower()
-            text = re.sub(r'[^a-z0-9\s]', '', text)
-            return "-".join(text.split())
-            
-        company_slug = slugify(company)
-        title_slug = slugify(title)
-        
-        return f"{company_slug}:{title_slug}"
+            identity = (
+                existing["_id"]
+                if existing
+                else ObjectId(sha256(key.encode()).digest()[:12])
+            )
+            result = await collection.update_one(
+                {"_id": identity},
+                {
+                    "$set": fields,
+                    "$setOnInsert": {"created_at": now, "discovered_at": now},
+                },
+                upsert=True,
+            )
+            counts["added" if result.upserted_id else "updated"] += 1
+        if getattr(connector, "complete_board", False) and counts["invalid"] == 0:
+            # This source returns a complete snapshot. Expire openings absent from it.
+            await collection.update_many(
+                {"source_name": connector.source_name, "last_seen_at": {"$lt": now}},
+                {"$set": {"expires_at": now}},
+            )
+        counts["state"] = (
+            "failed"
+            if counts["invalid"] and counts["invalid"] == counts["fetched"]
+            else "ok"
+        )
+        return counts
 
-    async def save_jobs_from_connector(self, connector: BaseJobConnector, keywords: List[str] = None, location: str = None) -> int:
-        """
-        Fetches jobs from a connector, normalizes them, deduplicates, and saves them to DB.
-        Returns the number of NEW jobs saved.
-        """
-        new_jobs_count = 0
-        
-        try:
-            async for raw_job in connector.fetch_jobs(keywords=keywords, location=location):
-                # 1. Normalize
-                job: JobPosting = connector.normalize_job(raw_job)
-                
-                # 2. Deduplicate
-                dup_key = f"{job.source_name}:{job.source_job_id}" if job.source_job_id else self.generate_duplicate_key(job.company, job.title) + ":" + (job.location or "")
-                job.duplicate_key = dup_key
-                
-                # Check if it exists in DB
-                existing_job = await JobPosting.find_one(JobPosting.duplicate_key == dup_key)
-                
-                if existing_job:
-                    # Update discovered_at or any other fields if needed, but don't overwrite status/score
-                    existing_job.updated_at = datetime.now(timezone.utc)
-                    await existing_job.save()
-                else:
-                    # Save new job
-                    await job.insert()
-                    new_jobs_count += 1
-                    
-        except Exception as e:
-            logger.error(f"Error in save_jobs_from_connector for {connector.source_name}: {e}")
-            
-        return new_jobs_count
 
 job_manager = JobManagerService()

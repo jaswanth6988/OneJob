@@ -51,6 +51,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.middleware("http")
+async def private_responses(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
 # Exception Handler
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -81,4 +88,11 @@ os.makedirs("storage", exist_ok=True)
 
 @app.get("/api/health", tags=["Health"])
 async def health_check():
-    return {"status": "ok", "app": settings.APP_NAME, "env": settings.APP_ENV}
+    from backend.core.database import get_database
+    db = get_database()
+    if not settings.DEMO_MODE:
+        await db.command("ping")
+    report = await db.discovery.find_one({"_id": "latest"}, {"state": 1, "completed_at": 1})
+    return {"status": "ok", "storage": "demo" if settings.DEMO_MODE else "mongo",
+            "discovery": report.get("state") if report else "never",
+            "last_import": report.get("completed_at") if report else None}

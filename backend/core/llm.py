@@ -21,7 +21,7 @@ async def generate_content(
         logger.error("GEMINI_API_KEY not configured.")
         return {} if json_response else ""
         
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL or 'gemini-3.6-flash'}:generateContent"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:generateContent"
     
     payload = {
         "contents": [{"parts": [{"text": prompt}]}]
@@ -49,7 +49,7 @@ async def generate_content(
                         try:
                             return json.loads(reply)
                         except json.JSONDecodeError as e:
-                            logger.error(f"Failed to parse Gemini JSON output: {e}\nRaw: {reply}")
+                            logger.error("Invalid JSON from the AI provider: %s", type(e).__name__)
                             return {}
                     return reply
                 

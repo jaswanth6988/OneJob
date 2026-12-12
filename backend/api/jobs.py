@@ -1,9 +1,11 @@
 import asyncio
 import uuid
-import socket
+from beanie import PydanticObjectId
+from backend.core.config import settings
+from backend.core.celery_app import worker_available
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
-from typing import List, Optional
+from typing import List, Optional, Literal
 from beanie.operators import RegEx, In
 
 from backend.core.security import get_current_user
@@ -11,18 +13,18 @@ from backend.models.user import UserProfile
 from backend.models.job import JobPosting, JobStatus
 from backend.schemas.common import PaginatedResponse, APIResponse
 from backend.schemas.job import JobFilters, JobResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ConfigDict
 
 logger = logging.getLogger(__name__)
 
 _local_crawl_tasks: dict[str, str] = {}
 
-async def _run_local_crawl(task_id: str, search_query: Optional[str], user_id: str):
+async def _run_local_crawl(task_id: str, search_query: Optional[str], user_id: str, location: Optional[str] = None):
     _local_crawl_tasks[task_id] = "PENDING"
     try:
         from backend.workers.crawlers import _async_crawl_all_sources
-        await _async_crawl_all_sources(search_query=search_query, user_id=user_id, close_db_on_finish=False)
-        _local_crawl_tasks[task_id] = "SUCCESS"
+        report = await _async_crawl_all_sources(search_query=search_query, user_id=user_id, close_db_on_finish=False, location=location)
+        _local_crawl_tasks[task_id] = "PARTIAL" if report["state"] == "partial" else "SUCCESS"
         logger.info(f"Local crawl completed successfully for task {task_id}")
     except Exception as e:
         logger.error(f"Local crawl failed for task {task_id}: {e}")
@@ -30,6 +32,7 @@ async def _run_local_crawl(task_id: str, search_query: Optional[str], user_id: s
 
 class CrawlRequest(BaseModel):
     search: Optional[str] = None
+    location: Optional[str] = None
 
 router = APIRouter()
 
@@ -76,6 +79,43 @@ async def list_jobs(
         items=[personalized_job(j, current_user) for j in jobs],
         total=total, page=page, page_size=page_size, pages=(total + page_size - 1) // page_size))
 
+class ListingText(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=30000)
+
+
+@router.post("/compare", response_model=APIResponse[dict])
+async def compare_listing(listing: ListingText, current_user: UserProfile = Depends(get_current_user)):
+    from backend.models.resume import Resume
+    from backend.services.eligibility import experience_band, required_years, skills_in, plain_text
+    resume = await Resume.find({"user_id": current_user.to_ref()}, Resume.is_active == True).sort("-created_at").first_or_none()
+    if not resume:
+        raise HTTPException(422, "Upload a résumé before comparing an opening.")
+    text = plain_text(listing.description)
+    skills = skills_in(listing.title + " " + text)
+    known = {skill.casefold() for skill in resume.skills}
+    return APIResponse(data={
+        "resume": resume.title,
+        "level": experience_band(listing.title, text),
+        "minimum": required_years(listing.title, text),
+        "shared": [skill for skill in skills if skill.casefold() in known],
+        "other": [skill for skill in skills if skill.casefold() not in known],
+    })
+
+
+@router.get("/shortlist", response_model=APIResponse[dict])
+async def get_shortlist(
+    role: Optional[str] = Query(None, max_length=180),
+    location: Optional[str] = Query(None, max_length=180),
+    experience: Optional[Literal["early", "fresher", "intern", "experienced", "unknown", "any"]] = None,
+    remote_india: Optional[bool] = None, page: int = Query(1, ge=1, le=10000),
+    page_size: int = Query(12, ge=1, le=50), current_user: UserProfile = Depends(get_current_user)
+):
+    from backend.services.recommendations import shortlist
+    return APIResponse(data=await shortlist(current_user, role, location, experience, remote_india, page, page_size))
+
+
 @router.get("/facets", response_model=APIResponse[dict])
 async def job_facets(current_user: UserProfile = Depends(get_current_user)):
     collection = JobPosting.get_motor_collection()
@@ -105,20 +145,27 @@ async def trigger_crawl(req: Optional[CrawlRequest] = None, current_user: UserPr
     search_str = req.search if req else None
     user_id_str = str(current_user.id)
 
-    # Try Celery if Redis broker is reachable
-    try:
-        s = socket.socket()
-        s.settimeout(0.5)
-        s.connect(("localhost", 6379))
-        s.close()
+    if settings.DEMO_MODE:
+        raise HTTPException(409, "Demo mode uses example listings. Live discovery requires persistent mode.")
+    city = req.location if req else None
+    if await asyncio.to_thread(worker_available):
         from backend.workers.crawlers import crawl_all_sources
-        task = crawl_all_sources.delay(search_str, user_id_str)
-        return APIResponse(success=True, data=task.id, message="Crawl task started in the background")
-    except Exception:
-        # Fallback: run crawler directly in-process via asyncio
-        task_id = str(uuid.uuid4())
-        asyncio.create_task(_run_local_crawl(task_id, search_str, user_id_str))
-        return APIResponse(success=True, data=task_id, message="Crawl task started in-process")
+        task = await asyncio.to_thread(crawl_all_sources.delay, search_str, user_id_str, city)
+        return APIResponse(data=task.id, message="Discovery queued")
+    if settings.APP_ENV == "production":
+        raise HTTPException(503, "Discovery worker unavailable. Existing listings are still available.")
+    task_id = str(uuid.uuid4())
+    _local_crawl_tasks[task_id] = "PENDING"
+    asyncio.create_task(_run_local_crawl(task_id, search_str, user_id_str, city))
+    return APIResponse(data=task_id, message="Local discovery started")
+
+
+@router.get("/discovery/latest", response_model=APIResponse[dict])
+async def latest_discovery(current_user: UserProfile = Depends(get_current_user)):
+    from backend.core.database import get_database
+    report = await get_database().discovery.find_one({"_id": "latest"}, {"_id": 0})
+    return APIResponse(data=report or {"state": "demo" if settings.DEMO_MODE else "never", "sources": []})
+
 
 @router.get("/crawl/status/{task_id}", response_model=APIResponse[str])
 async def get_crawl_status(task_id: str, current_user: UserProfile = Depends(get_current_user)):
@@ -128,27 +175,27 @@ async def get_crawl_status(task_id: str, current_user: UserProfile = Depends(get
     try:
         from backend.core.celery_app import celery_app
         res = celery_app.AsyncResult(task_id)
-        return APIResponse(success=True, data=res.status)
+        state = await asyncio.to_thread(lambda: res.status)
+        if state == "SUCCESS" and isinstance(res.result, dict) and res.result.get("state") == "partial":
+            state = "PARTIAL"
+        return APIResponse(data=state)
     except Exception:
-        return APIResponse(success=True, data="PENDING")
+        raise HTTPException(503, "Could not read discovery status")
 
 @router.post("/score", response_model=APIResponse[str])
 async def trigger_score(current_user: UserProfile = Depends(get_current_user)):
     """Manually trigger the scoring task"""
-    try:
-        s = socket.socket()
-        s.settimeout(0.5)
-        s.connect(("localhost", 6379))
-        s.close()
-        from backend.workers.scorer import score_new_jobs
-        score_new_jobs.delay(str(current_user.id))
-        return APIResponse(success=True, message="Scoring task started in the background")
-    except Exception:
-        return APIResponse(success=True, message="Scoring queued (Redis offline, skipped)")
+    if not settings.GEMINI_API_KEY or not await asyncio.to_thread(worker_available):
+        raise HTTPException(503, "AI scoring needs a configured provider and an available worker.")
+    from backend.workers.scorer import score_new_jobs
+    task = await asyncio.to_thread(score_new_jobs.delay, str(current_user.id))
+    return APIResponse(data=task.id, message="Scoring queued")
 
 @router.get("/{id}", response_model=APIResponse[JobResponse])
 async def get_job(id: str, current_user: UserProfile = Depends(get_current_user)):
     """Get a single job by ID"""
+    if not PydanticObjectId.is_valid(id):
+        raise HTTPException(404, "Job not found")
     job = await JobPosting.get(id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -158,6 +205,8 @@ async def get_job(id: str, current_user: UserProfile = Depends(get_current_user)
 @router.post("/{id}/score", response_model=APIResponse[JobResponse])
 async def score_single_job(id: str, current_user: UserProfile = Depends(get_current_user)):
     """Synchronously score a single job"""
+    if not PydanticObjectId.is_valid(id):
+        raise HTTPException(404, "Job not found")
     job = await JobPosting.get(id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -168,15 +217,15 @@ async def score_single_job(id: str, current_user: UserProfile = Depends(get_curr
     from backend.models.resume import Resume
     from backend.services.ai_matcher import ai_matcher
     
-    active_resumes = await Resume.find(Resume.is_active == True, {"user_id": current_user.to_ref()}).to_list()
+    active_resumes = await Resume.find(Resume.is_active == True, {"user_id": current_user.to_ref()}).sort("-created_at").limit(1).to_list()
     if not active_resumes:
         raise HTTPException(status_code=400, detail="No active resumes found. Upload and activate a resume first.")
         
     try:
-        updated_job = await ai_matcher.score_job(job, active_resumes)
+        updated_job = await ai_matcher.score_job(job, active_resumes, current_user)
         await JobPosting.find_one(JobPosting.id == job.id).update({"$set": {f"user_matches.{current_user.id}": {"score": updated_job.score, "match_result": updated_job.match_result, "status": updated_job.status}}})
         updated_job = await JobPosting.get(id)
         return APIResponse(success=True, data=personalized_job(updated_job, current_user))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Scoring failed: {str(e)}")
+    except (ValueError, RuntimeError):
+        raise HTTPException(503, "AI scoring unavailable. Your shortlist still works.")
 

@@ -13,35 +13,35 @@ import {
 
 type Tab = "tailor" | "interview" | "chat";
 
-interface ChatMsg { role: "user" | "assistant"; content: string; }
+interface ChatMsg { role: "user" | "assistant"; content: string; openings?: {id:string;title:string;company:string;reason:string}[]; }
 
 // ---------- Tailor Tab ----------
 function ResumeTailorTab() {
+  const [error,setError]=useState("");
   const [jobs, setJobs] = useState<any[]>([]);
   const [selectedJobId, setSelectedJobId] = useState("");
   const [loading, setLoading] = useState(false);
   const [analysis, setAnalysis] = useState<any>(null);
 
   useEffect(() => {
-    api.get<any>("/jobs?page_size=50").then(r => setJobs(r.data?.items || [])).catch(() => {});
+    api.get<any>("/jobs?page_size=50").then(r => setJobs(r.data?.items || [])).catch(e=>setError(e.message));
   }, []);
 
   const run = async () => {
     if (!selectedJobId) return;
-    setLoading(true); setAnalysis(null);
+    setError(""); setLoading(true); setAnalysis(null);
     try {
       const res = await api.tailor.analyze(selectedJobId);
       setAnalysis(res.data);
-    } catch (e) { console.error(e); }
+    } catch (e) { setError(e instanceof Error ? e.message : "The request failed. Please retry."); }
     finally { setLoading(false); }
   };
 
-  const score = analysis?.tailored_ats_score ?? 0;
-  const current = analysis?.current_ats_score ?? 0;
-  const gain = score - current;
+
 
   return (
     <div className="space-y-6">
+      {error && <p role="alert" className="notice">{error}</p>}
       <div className="flex flex-col sm:flex-row gap-3">
         <select
           value={selectedJobId}
@@ -68,39 +68,15 @@ function ResumeTailorTab() {
           <div className="w-16 h-16 rounded-full bg-blue-500/10 flex items-center justify-center mb-4 border border-blue-500/20 animate-pulse">
             <Sparkles className="w-8 h-8 text-blue-400" />
           </div>
-          <p className="text-slate-300 font-medium">Gemini is analyzing your resume against the job description...</p>
-          <p className="text-slate-500 text-sm mt-1">This takes 10–20 seconds</p>
+          <p className="text-slate-300 font-medium">Comparing your résumé with the opening…</p>
+          <p className="text-slate-500 text-sm mt-1">This may take a moment</p>
         </Card>
       )}
 
       {analysis && (
         <div className="space-y-5 animate-in fade-in slide-in-from-bottom-3 duration-400">
-          {/* ATS Score Banner */}
-          <div className="grid grid-cols-3 gap-4">
-            <Card className="p-5 bg-slate-800/60 border-slate-700 text-center">
-              <p className="text-xs font-semibold text-slate-400 uppercase mb-1">Current ATS Score</p>
-              <p className="text-4xl font-bold text-red-400">{current}%</p>
-            </Card>
-            <Card className={`p-5 text-center border ${gain >= 0 ? 'bg-emerald-500/10 border-emerald-500/25' : 'bg-slate-800/60 border-slate-700'}`}>
-              <p className="text-xs font-semibold text-emerald-400 uppercase mb-1">Score After Tailoring</p>
-              <p className="text-4xl font-bold text-emerald-400">{score}%</p>
-            </Card>
-            <Card className="p-5 bg-blue-500/10 border-blue-500/25 text-center">
-              <p className="text-xs font-semibold text-blue-400 uppercase mb-1">AI Improvement</p>
-              <p className="text-4xl font-bold text-blue-400">+{gain}%</p>
-            </Card>
-          </div>
-
-          {/* Summary Rewrite */}
-          <Card className="p-5 border-slate-700 bg-slate-900/60">
-            <h3 className="text-sm font-bold text-purple-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-              <Star className="w-4 h-4" /> AI-Rewritten Professional Summary
-            </h3>
-            <p className="text-slate-200 leading-relaxed text-sm bg-slate-800/50 p-4 rounded-lg border border-slate-700 italic">
-              "{analysis.summary_rewrite}"
-            </p>
-          </Card>
-
+          {analysis.method === "skills" && <p className="notice">AI writing is unavailable. Showing the skills found in your résumé and this opening.</p>}
+          {analysis.summary_rewrite && <Card className="p-5"><h3>Suggested summary</h3><p>{analysis.summary_rewrite}</p></Card>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Skills to Highlight */}
             {analysis.skills_to_highlight?.length > 0 && (
@@ -135,7 +111,7 @@ function ResumeTailorTab() {
           {analysis.keyword_gaps?.length > 0 && (
             <Card className="p-5 border-red-500/20 bg-red-500/5">
               <h3 className="text-sm font-bold text-red-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                <XCircle className="w-4 h-4" /> Missing ATS Keywords (Add to Resume)
+                <XCircle className="w-4 h-4" /> Mentioned in the opening, missing from your résumé
               </h3>
               <div className="flex flex-wrap gap-2">
                 {analysis.keyword_gaps.map((kw: string, i: number) => (
@@ -185,7 +161,7 @@ function ResumeTailorTab() {
           </div>
           <h3 className="text-lg font-semibold text-white mb-2">Tailor Your Resume with AI</h3>
           <p className="text-slate-400 text-sm max-w-md">
-            Select any discovered job above. Gemini will analyze your resume against that job description and provide a detailed ATS score, keyword gaps, rewritten summary, and bullet point improvements.
+            Select any discovered job above. Gemini will analyze your resume against that job description and provide skill gaps and suggestions for your résumé.
           </p>
         </Card>
       )}
@@ -195,6 +171,7 @@ function ResumeTailorTab() {
 
 // ---------- Interview Prep Tab ----------
 function InterviewPrepTab() {
+  const [error,setError]=useState("");
   const [jobs, setJobs] = useState<any[]>([]);
   const [selectedJobId, setSelectedJobId] = useState("");
   const [questions, setQuestions] = useState<any[]>([]);
@@ -205,26 +182,26 @@ function InterviewPrepTab() {
   const [evaluation, setEvaluation] = useState<any | null>(null);
 
   useEffect(() => {
-    api.get<any>("/jobs?page_size=50").then(r => setJobs(r.data?.items || [])).catch(() => {});
+    api.get<any>("/jobs?page_size=50").then(r => setJobs(r.data?.items || [])).catch(e=>setError(e.message));
   }, []);
 
   const generateQuestions = async () => {
     if (!selectedJobId) return;
-    setLoadingQ(true); setQuestions([]); setActiveQ(null); setEvaluation(null);
+    setError(""); setLoadingQ(true); setQuestions([]); setActiveQ(null); setEvaluation(null);
     try {
       const res = await api.interview.generateQuestions(selectedJobId);
       setQuestions(res.data || []);
-    } catch (e) { console.error(e); }
+    } catch (e) { setError(e instanceof Error ? e.message : "The request failed. Please retry."); }
     finally { setLoadingQ(false); }
   };
 
   const evaluate = async () => {
     if (!activeQ || !answer.trim()) return;
-    setEvaluating(true); setEvaluation(null);
+    setError(""); setEvaluating(true); setEvaluation(null);
     try {
       const res = await api.interview.evaluateAnswer(selectedJobId, activeQ.question, answer);
       setEvaluation(res.data);
-    } catch (e) { console.error(e); }
+    } catch (e) { setError(e instanceof Error ? e.message : "The request failed. Please retry."); }
     finally { setEvaluating(false); }
   };
 
@@ -246,6 +223,7 @@ function InterviewPrepTab() {
 
   return (
     <div className="space-y-5">
+      {error && <p role="alert" className="notice">{error}</p>}
       <div className="flex flex-col sm:flex-row gap-3">
         <select
           value={selectedJobId}
@@ -283,7 +261,7 @@ function InterviewPrepTab() {
                   <span className={`text-xs font-semibold ${diffColors[q.difficulty] || 'text-slate-400'}`}>● {q.difficulty}</span>
                   <span className="text-xs text-slate-500 ml-auto">{q.focus_area}</span>
                 </div>
-                <p className="text-sm text-slate-200 leading-snug line-clamp-2">{q.question}</p>
+                <p className="text-sm text-slate-200 leading-snug line-clamp-2">{q.question}</p>{q.source && <small>{q.source}</small>}
               </button>
             ))}
           </div>
@@ -383,7 +361,7 @@ function InterviewPrepTab() {
 // ---------- Chat Tab ----------
 function ChatTab() {
   const [messages, setMessages] = useState<ChatMsg[]>([
-    { role: "assistant", content: "Hi! I'm your AI career coach. I have context about your resume and discovered jobs. Ask me anything — resume tips, interview strategies, salary negotiation, or career advice!" }
+    { role: "assistant", content: "Ask which employers have openings for your search preferences, or choose a résumé or interview tool." }
   ]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -404,16 +382,16 @@ function ChatTab() {
       const history = newMessages.slice(0, -1).map(m => ({ role: m.role, content: m.content }));
       const res = await api.chat.send(text, history);
       const reply = res.data?.reply || "I'm having trouble responding right now. Please try again.";
-      setMessages(prev => [...prev, { role: "assistant", content: reply }]);
+      setMessages(prev => [...prev, { role: "assistant", content: reply, openings: res.data?.openings }]);
     } catch (e) {
-      setMessages(prev => [...prev, { role: "assistant", content: "Connection error. Please check your backend is running and try again." }]);
+      setMessages(prev => [...prev, { role: "assistant", content: e instanceof Error ? e.message : "Could not reach the assistant. Please retry." }]);
     } finally {
       setSending(false);
     }
   };
 
   const quickPrompts = [
-    "How do I improve my resume for a senior role?",
+    "Which companies have openings for me?",
     "What are the top 3 things to do before a technical interview?",
     "How should I negotiate my salary?",
     "Write me a cover letter opening for a software engineering role",
@@ -434,6 +412,7 @@ function ChatTab() {
                 : "bg-blue-600 text-white rounded-tr-none"
             }`}>
               {msg.content}
+              {msg.openings?.map(job=><a className="block underline mt-3" key={job.id} href={"/jobs/"+job.id}>{job.title} · {job.company}<small className="block">{job.reason}</small></a>)}
             </div>
           </div>
         ))}
@@ -493,10 +472,10 @@ function ChatTab() {
 
 // ---------- Main Page ----------
 export default function AssistantPage() {
-  const [tab, setTab] = useState<Tab>("tailor");
+  const [tab, setTab] = useState<Tab>("chat");
 
   const tabs: { id: Tab; label: string; icon: any; desc: string; gradient: string }[] = [
-    { id: "tailor", label: "Resume Tailor", icon: Sparkles, desc: "AI rewrites & ATS score", gradient: "from-blue-500 to-purple-500" },
+    { id: "tailor", label: "Resume Tailor", icon: Sparkles, desc: "Compare skills and review suggestions", gradient: "from-blue-500 to-purple-500" },
     { id: "interview", label: "Interview Prep", icon: Briefcase, desc: "Practice & get AI feedback", gradient: "from-teal-500 to-blue-500" },
     { id: "chat", label: "AI Career Chat", icon: MessageSquare, desc: "Ask your career coach", gradient: "from-purple-500 to-pink-500" },
   ];

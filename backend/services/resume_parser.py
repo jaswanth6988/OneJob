@@ -23,6 +23,9 @@ def parse_docx(file_path: str) -> str:
     text = ""
     try:
         doc = docx.Document(file_path)
+        for table in doc.tables:
+            for row in table.rows:
+                text += " ".join(cell.text for cell in row.cells) + "\n"
         for para in doc.paragraphs:
             text += para.text + "\n"
     except Exception as e:
@@ -30,25 +33,8 @@ def parse_docx(file_path: str) -> str:
     return text
 
 def extract_skills(text: str) -> List[str]:
-    # Basic keyword extraction - in a real app, this would use NLP or an AI API
-    common_skills = [
-        "python", "java", "javascript", "c++", "c#", "ruby", "go", "rust",
-        "react", "angular", "vue", "node.js", "express", "django", "fastapi", "flask",
-        "sql", "mysql", "postgresql", "mongodb", "redis", "elasticsearch",
-        "aws", "azure", "gcp", "docker", "kubernetes", "ci/cd", "git",
-        "machine learning", "data science", "ai", "nlp", "computer vision"
-    ]
-    
-    text_lower = text.lower()
-    found_skills = set()
-    
-    for skill in common_skills:
-        # Simple word boundary regex
-        pattern = r'\b' + re.escape(skill) + r'\b'
-        if re.search(pattern, text_lower):
-            found_skills.add(skill)
-            
-    return list(found_skills)
+    from backend.services.eligibility import skills_in
+    return skills_in(text)
 
 async def extract_sections(text: str) -> Dict[str, Any]:
     if not settings.GEMINI_API_KEY:
@@ -79,7 +65,8 @@ async def extract_sections(text: str) -> Dict[str, Any]:
     try:
         result = await generate_content(prompt, json_response=True)
         if result:
-            return result
+            parsed = ResumeParsedData.model_validate({**result, "raw_text": text})
+            return parsed.model_dump(exclude={"raw_text"})
     except Exception as e:
         print(f"Failed to extract sections with AI: {e}")
         
@@ -103,6 +90,8 @@ async def parse_resume(file_path: str, file_type: str) -> ResumeParsedData:
     else:
         raw_text = ""
         
+    if not raw_text.strip():
+        raise ValueError("No readable text found. Upload a text-based PDF or DOCX.")
     skills = extract_skills(raw_text)
     sections = await extract_sections(raw_text)
     

@@ -12,6 +12,7 @@ from backend.core.security import get_current_user
 from backend.core.config import settings
 from backend.core.logging import get_logger
 from backend.services.resume_parser import parse_resume
+from backend.services.ai_matcher import invalidate_matches
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -64,6 +65,7 @@ async def upload_resume(
         )
         from backend.services.resume_rating import rate_resume
         resume.ats_score = rate_resume(resume.parsed_text, resume.skills)["score"]
+        await invalidate_matches(current_user.id)
         await resume.insert()
         
         return APIResponse(
@@ -76,6 +78,8 @@ async def upload_resume(
         # Cleanup file if it was created
         if os.path.exists(file_path):
             os.remove(file_path)
+        if isinstance(e, ValueError):
+            raise HTTPException(status_code=422, detail="No usable résumé text. Try a text-based PDF or DOCX.")
         if isinstance(e, HTTPException):
             raise
         raise HTTPException(status_code=500, detail="Could not parse this resume. Check the file and AI configuration.")
@@ -132,6 +136,7 @@ async def update_resume(
     data = update_data.model_dump(exclude_unset=True)
     if data:
         data["updated_at"] = datetime.now(timezone.utc)
+        await invalidate_matches(current_user.id)
         await resume.set(data)
         resume = await Resume.get(id) # Re-fetch to get updated fields
         
@@ -159,6 +164,7 @@ async def delete_resume(id: str, current_user: UserProfile = Depends(get_current
         raise HTTPException(status_code=404, detail="Resume not found")
 
     # Soft delete — sets is_active=False so it disappears from lists
+    await invalidate_matches(current_user.id)
     await resume.set({"is_active": False, "updated_at": datetime.now(timezone.utc)})
 
     return APIResponse(success=True, message="Resume deleted successfully")

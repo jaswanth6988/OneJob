@@ -58,10 +58,10 @@ Return a strict JSON array of 9 question objects with EXACTLY these fields:
             result = await generate_content(prompt, json_response=True, max_retries=2)
             if result and isinstance(result, list) and len(result) > 0:
                 return result
-            return self._fallback_questions(job)
+            return [dict(item, source="practice template") for item in self._fallback_questions(job)]
         except Exception as e:
             logger.error(f"Failed to parse interview questions: {e}")
-            return self._fallback_questions(job)
+            return [dict(item, source="practice template") for item in self._fallback_questions(job)]
 
     async def evaluate_answer(
         self,

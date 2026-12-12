@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { ArrowLeft, Building, MapPin, Globe, Sparkles, ExternalLink, Clock, CheckCircle2, XCircle } from "lucide-react";
+import EmployerMap from "@/components/EmployerMap";
 import Link from "next/link";
 import { api } from "@/lib/api";
 
@@ -12,13 +13,16 @@ export default function JobDetailPage() {
   const params = useParams();
   const router = useRouter();
   const [job, setJob] = useState<any>(null);
+  const [loadError,setLoadError]=useState("");
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
+  const [scoreError,setScoreError]=useState("");
   const [scoring, setScoring] = useState(false);
   const [applyMessage, setApplyMessage] = useState<string | null>(null);
 
   const handleAIApply = async (mode: 'DRY_RUN' | 'LIVE' = 'DRY_RUN') => {
-    if (mode === 'LIVE' && !window.confirm('Submit a real application using your profile and resume? Review your details first.')) return;
+    if (mode === 'DRY_RUN' && !window.confirm('Preview on the employer site? This fills fields and can upload your résumé. The final submit button is left untouched.')) return;
+    if (mode === 'LIVE'  && !window.confirm('Submit a real application using your profile and resume? Review your details first.')) return;
     setApplying(true);
     setApplyMessage(null);
     try {
@@ -40,7 +44,7 @@ export default function JobDetailPage() {
         const res = await api.get<any>(`/jobs/${params.id}`);
         setJob(res.data);
       } catch (e) {
-        console.error(e);
+        setLoadError(e instanceof Error ? e.message : "Could not load opening");
       } finally {
         setLoading(false);
       }
@@ -60,7 +64,7 @@ export default function JobDetailPage() {
   }
 
   if (!job) {
-    return <div>Job not found</div>;
+    return <div role="alert">{loadError || "Opening unavailable"} <Link href="/jobs">Back to Find jobs</Link></div>;
   }
 
   const getScoreColor = (score: number) => {
@@ -125,30 +129,18 @@ export default function JobDetailPage() {
           </div>
 
           <div className="flex flex-col gap-3 min-w-[240px]">
-            <button
-              onClick={() => handleAIApply('DRY_RUN')}
-              disabled={applying}
-              className="flex items-center justify-center w-full px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white font-bold hover:shadow-lg hover:shadow-blue-500/30 transition-all duration-200 transform hover:-translate-y-0.5 disabled:opacity-50"
-            >
-              <Sparkles className={`w-5 h-5 mr-2 text-purple-200 ${applying ? 'animate-spin' : 'animate-pulse'}`} />
-              {applying ? "Starting AI Applier..." : "1-Click AI Apply (Safe Test)"}
-            </button>
-            <button
-              onClick={() => handleAIApply('LIVE')}
-              disabled={applying}
-              className="flex items-center justify-center w-full px-4 py-2 rounded-lg bg-slate-800 text-slate-300 font-medium hover:bg-slate-700 hover:text-white border border-slate-700 transition-colors text-xs"
-            >
-              🚀 Live Auto-Submit Apply
-            </button>
-            <a
-              href={/^https?:\/\//i.test(job.apply_url || job.url || "") ? (job.apply_url || job.url) : undefined}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-center w-full px-4 py-2 rounded-lg bg-slate-900 text-slate-400 font-medium hover:text-slate-200 border border-slate-800 transition-colors text-xs mt-1"
-            >
-              Open Manual Browser Form
-              <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
-            </a>
+            {job.is_demo ? <p className="notice">Sample opening. Applications are disabled in this demo.</p> : job.expires_at && new Date(job.expires_at).getTime() <= Date.now() ? <p className="notice">This opening has expired.</p> : <>
+              {/^https?:\/\//i.test(job.apply_url || job.url || "") && <a className="primary" target="_blank" rel="noreferrer" href={job.apply_url || job.url}>Open employer application <ExternalLink size={16}/></a>}
+              <button className="secondary" disabled={applying} onClick={async()=>{
+                setApplying(true);
+                try{await api.put("/applications/manual/"+job._id,{});setApplyMessage("Recorded as applied by you.")}
+                catch(e){setApplyMessage(e instanceof Error?e.message:"Could not update tracker.")}
+                finally{setApplying(false)}
+              }}>I submitted this application</button>
+              <details><summary>Assisted application</summary><p className="text-sm my-2">For sign-in, CAPTCHA or multi-step forms, open the employer application and finish in your browser.</p><div className="grid gap-2 mt-2">
+              <button className="secondary" disabled={applying} onClick={()=>handleAIApply('DRY_RUN')}>Preview form filling</button>
+              <button className="secondary" disabled={applying} onClick={()=>handleAIApply('LIVE')}>Submit using automation</button></div></details>
+            </>}
             {applyMessage && (
               <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs text-center font-medium animate-in fade-in mt-1">
                 {applyMessage}
@@ -165,6 +157,7 @@ export default function JobDetailPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Main Content */}
         <div className="lg:col-span-2 space-y-8">
+          <EmployerMap {...job}/>
           <section className="bg-slate-900/50 border border-slate-800 rounded-2xl p-8">
             <h2 className="text-xl font-semibold text-white mb-6">Job Description</h2>
             <div
@@ -187,7 +180,7 @@ export default function JobDetailPage() {
               AI Match Analysis
             </h3>
 
-            {job.score > 0 ? (
+            {job.match_result?.reason ? (
               <div className="space-y-6">
                 <div className="text-center pb-6 border-b border-slate-700">
                   <div className={`text-5xl font-bold mb-2 ${getScoreColor(job.score)}`}>
@@ -237,13 +230,14 @@ export default function JobDetailPage() {
             ) : (
               <div className="text-center py-8">
                 <p className="text-slate-400 text-sm mb-4">This job hasn't been scored by the AI yet.</p>
+                {scoreError && <p role="alert" className="notice">{scoreError}</p>}
                 <button
                   onClick={async () => {
-                    setScoring(true);
+                    setScoring(true);setScoreError("");
                     try {
                       const res = await api.post<any>(`/jobs/${params.id}/score`, {});
                       setJob(res.data);
-                    } catch(e) { console.error(e); }
+                    } catch(e) { setScoreError(e instanceof Error?e.message:"Analysis unavailable."); }
                     finally { setScoring(false); }
                   }}
                   disabled={scoring}

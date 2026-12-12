@@ -12,6 +12,8 @@ class UserProfile(Document):
     
     preferred_roles: List[str] = Field(default_factory=list)
     preferred_locations: List[str] = Field(default_factory=list)
+    experience_target: str = "early"
+    include_remote_india: bool = False
     expected_salary: Optional[str] = None
     notice_period: Optional[str] = None
     work_authorization: Optional[str] = None
