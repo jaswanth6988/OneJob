@@ -58,14 +58,14 @@ async def init_db() -> None:
 async def _upgrade_existing_jobs():
     from backend.services.eligibility import enrich
     collection = JobPosting.get_motor_collection()
-    async for job in JobPosting.find({"eligibility_version": {"$ne": 2}}):
+    async for job in JobPosting.find({"eligibility_version": {"$ne": 3}}):
         enrich(job)
         # Old rows have no source-check timestamp. Age them out until refreshed.
         expiry = job.expires_at or job.updated_at + timedelta(days=7)
         await collection.update_one({"_id": job.id, "updated_at": job.updated_at}, {"$set": {
             "expires_at": expiry,
             "seniority_level": job.seniority_level, "skills_required": job.skills_required,
-            "normalized_fields": job.normalized_fields, "eligibility_version": 2}})
+            "normalized_fields": job.normalized_fields, "eligibility_version": 3}})
 
 
 async def _seed_demo():

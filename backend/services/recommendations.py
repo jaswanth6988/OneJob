@@ -97,7 +97,7 @@ async def shortlist(
                 {
                     "$or": [
                         {"seniority_level": {"$in": list(bands)}},
-                        {"eligibility_version": {"$ne": 2}},
+                        {"eligibility_version": {"$ne": 3}},
                     ]
                 },
             ]
@@ -107,7 +107,7 @@ async def shortlist(
     fields = {"user_matches": 0, "match_result": 0, "tags": 0}
     async for row in collection.find(query, fields):
         job = JobPosting.model_validate(row)
-        if job.eligibility_version != 2:
+        if job.eligibility_version != 3:
             enrich(job)
         loc = job.location or ""
         if bands and job.seniority_level not in bands:

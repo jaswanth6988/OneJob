@@ -59,7 +59,7 @@ SKILLS = (
 YEARS = re.compile(
     r"\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b", re.I
 )
-SENIOR = r"\b(senior|sr\.?|staff|principal|director|head|lead|manager|architect|engineer[- ]+(?:ii|iii|[23])|sde[- ]*(?:ii|iii|[23]))\b"
+SENIOR = r"\b(senior|sr\.?|staff|principal|director|head|lead|manager|supervisor|architect|(?:analyst|developer|specialist|engineer|consultant)[- ]+(?:ii|iii|iv|[234])|sde[- ]*(?:ii|iii|[23]))\b"
 ENTRY = r"\b(freshers?|graduates?|junior|jr|trainee|entry[- ]level|associate|apprentice|sde[- ]?(?:i|1)|engineer[- ]+i)\b"
 
 

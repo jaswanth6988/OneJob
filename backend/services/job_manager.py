@@ -65,7 +65,7 @@ class JobManagerService:
                     "discovered_at",
                 }
             )
-            fields["eligibility_version"] = 2
+            fields["eligibility_version"] = 3
             # Preserve bookmarks and historical records when refreshing pre-upgrade rows.
             existing = await collection.find_one({"duplicate_key": key}, {"_id": 1})
             from bson import ObjectId

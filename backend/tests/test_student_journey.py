@@ -22,6 +22,8 @@ from backend.core.config import settings
         ("Associate Software Engineer", "Minimum 5 years of experience", EXPERIENCED),
         ("Graduate Engineer Trainee", "Python development", EARLY),
         ("Software Engineer", "Requires 0–2 years of experience", EARLY),
+        ("Document Intelligence Analyst II", "2 years of experience", EXPERIENCED),
+        ("Supervisor - Managed Services", "Minimum 2 years of experience", EXPERIENCED),
         ("Software Engineer II", "Python and SQL", EXPERIENCED),
         ("Data Science Intern", "Our company is 20 years old", INTERN),
         ("Engineer", "Join a company founded 10 years ago", UNKNOWN),
