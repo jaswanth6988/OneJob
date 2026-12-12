@@ -28,6 +28,14 @@ Open [OneJob](http://localhost:3000). The web server proxies API requests to Fas
 4. Use the bookmark to shortlist an opening. Career chat can retrieve the same openings for your saved target. A question can also name a supported role or a city.
 5. Open an employer application and complete it on the destination site. When finished, use **I submitted this application** to record your own confirmation. The tracker labels self-reports, previews, confirmed automated submissions and uncertain attempts separately.
 
+## Finding recent openings
+
+In persistent mode, **Show my matches** saves the target, loads the current shortlist and requests a background import. The results refresh when the worker finishes. Check **Source status** for partial failures. Demo mode uses sample listings only.
+
+**Posted within** uses the source publication date. A reimport cannot make an old listing new. Undated listings appear only with **Any time**. **Recent, then skill fit** groups postings by the last day, week, month and remaining listings, then prioritizes shared skills and location within each group. **Newest first** sorts by publication time. The optional résumé filter requires one shared skill. Skill mentions are evidence for review, not proof of qualification. Reported, pending and submitted applications stay out of that user's shortlist. Opening an external link does not mark it as applied.
+
+For a future read-only agent or MCP integration, implement `DiscoveryProvider.connectors(SearchTarget)` in `backend/services/discovery.py` and register a trusted provider in `PROVIDERS`. Return adapter instances immediately and perform network I/O in their `fetch_jobs` methods. Each adapter normalizes results to `JobPosting` with a stable source ID, original URL and publication date when known. The worker passes roles and one location to the provider. The registry ships empty. No MCP server, account access or automatic submission is enabled by this hook.
+
 ## Job sources and optional AI
 
 The importer reads public employer Greenhouse boards and several public feeds. Configure `GREENHOUSE_BOARDS` as a JSON object mapping board tokens to employer names. Employer-board imports keep India and worldwide locations. Openings removed from a successfully fetched board expire, and other listings age out after seven days without being seen. Source reports distinguish unavailable sources, missing credentials, and successful refreshes. Job availability can change between refreshes.

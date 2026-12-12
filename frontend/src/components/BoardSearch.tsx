@@ -10,7 +10,7 @@ function slug(value:string) {
 export default function BoardSearch({roles,locations}:{roles:string[];locations:string[]}) {
   const role=roles[0]||"graduate";
   const city=locations[0]||"India";
-  const linkedin=new URLSearchParams({keywords:role,location:city});
+  const linkedin=new URLSearchParams({keywords:role,location:city,sortBy:"DD",f_TPR:"r604800"});
   const naukri=slug(role)+"-jobs-in-"+slug(city);
   const [result,setResult]=useState<Comparison|null>(null);
   const [message,setMessage]=useState("");

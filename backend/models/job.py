@@ -59,4 +59,4 @@ class JobPosting(Document):
 
     class Settings:
         name = "jobs"
-        indexes = ["seniority_level", "expires_at", "source_name"]
+        indexes = ["seniority_level", "expires_at", "source_name", "posted_at"]

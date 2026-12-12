@@ -107,6 +107,8 @@ async def test_upload_to_recommendations_chat_and_tracker(
         "Graduate Developer",
     ]
     assert "Python" in matches[0]["reason"]
+    matched = await client.get("/api/jobs/shortlist?skills_only=true", headers=h)
+    assert [row["title"] for row in matched.json()["data"]["items"]] == ["Junior Software Engineer"]
     reply = (
         await client.post(
             "/api/chat",
@@ -240,3 +242,60 @@ async def test_no_key_tailoring_returns_observed_skills(monkeypatch):
     assert analysis["skills_to_highlight"] == ["Python"]
     assert analysis["keyword_gaps"] == ["SQL"]
     assert "tailored_ats_score" not in analysis
+
+
+@pytest.mark.asyncio
+async def test_publication_window_and_private_application_history(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    user = await account(client)
+    other = await account(client, "second@example.com")
+    board = GreenhouseConnector("test", "Campus Labs")
+    now = datetime.now(timezone.utc)
+
+    async def fetch(**kwargs):
+        for i, hours in enumerate([None, 500, 25, 2, -24]):
+            yield {
+                "id": i,
+                "title": f"Graduate Developer {chr(65+i)}",
+                "content": "Python",
+                "location": {"name": "Hyderabad, India"},
+                "absolute_url": f"https://example.org/jobs/{i}",
+                "first_published": now - timedelta(hours=hours) if hours else None,
+            }
+
+    monkeypatch.setattr(board, "fetch_jobs", fetch)
+    for _ in range(2):
+        await job_manager.save_jobs_from_connector(board)
+
+    async def results(headers, days):
+        response = await client.get(
+            f"/api/jobs/shortlist?order=newest&posted_days={days}", headers=headers
+        )
+        assert response.status_code == 200
+        return [j for j in response.json()["data"]["items"] if j["company"] == board.company]
+
+    week = await results(user, 7)
+    assert [j["apply_url"] for j in week] == [
+        "https://example.org/jobs/3", "https://example.org/jobs/2"
+    ]
+    assert await results(user, 1) == week[:1]
+    assert (await client.put("/api/applications/manual/" + week[0]["id"], headers=user)).status_code == 200
+    assert await results(user, 7) == week[1:]
+    assert await results(other, 7) == week
+    assert (await client.get("/api/jobs/shortlist?posted_days=0", headers=user)).status_code == 422
+
+
+def test_discovery_extension_is_opt_in(monkeypatch):
+    from backend.services import discovery
+
+    target = discovery.SearchTarget(("Developer",), "Hyderabad")
+    assert list(discovery.extra_sources(target)) == []
+
+    class Provider:
+        def connectors(self, request):
+            assert request == target
+            return [GreenhouseConnector("sample", "Sample")]
+
+    monkeypatch.setattr(discovery, "PROVIDERS", (Provider(),))
+    assert next(discovery.extra_sources(target)).company == "Sample"

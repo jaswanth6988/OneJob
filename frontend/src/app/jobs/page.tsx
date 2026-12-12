@@ -15,6 +15,9 @@ type Opening = {
   reason: string;
   demo: boolean;
   checked_at: string | null;
+  apply_url: string | null;
+  other_skills: string[];
+  limited_detail: boolean;
   posted_at: string | null;
 };
 type Shortlist = {
@@ -64,6 +67,9 @@ function MyJobs() {
     remote: false,
   });
   const [data, setData] = useState<Shortlist | null>(null);
+  const [skillsOnly, setSkillsOnly] = useState(false);
+  const [days, setDays] = useState("");
+  const [order, setOrder] = useState("recommended");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
@@ -82,7 +88,7 @@ function MyJobs() {
     setLoading(true);
     setError("");
     api
-      .get<Result<Shortlist>>("/jobs/shortlist?page=" + page)
+      .get<Result<Shortlist>>(`/jobs/shortlist?page=${page}&skills_only=${skillsOnly}&order=${order}${days ? "&posted_days=" + days : ""}`)
       .then(({ data: result }) => {
         if (!active) return;
         setData(result);
@@ -97,7 +103,7 @@ function MyJobs() {
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) { setData(null); setError(e.message); }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -105,7 +111,7 @@ function MyJobs() {
     return () => {
       active = false;
     };
-  }, [page, refresh]);
+  }, [page, refresh, days, order, skillsOnly]);
 
   useEffect(() => {
     let active = true;
@@ -183,7 +189,8 @@ function MyJobs() {
       });
       setPage(1);
       setRefresh((n) => n + 1);
-      setNotice("Search preferences saved.");
+      if (report?.state === "demo") setNotice("Search preferences saved.");
+      else await discover();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -195,10 +202,7 @@ function MyJobs() {
     setStarting(true);
     setNotice("");
     try {
-      const result = await api.post<Result<string>>("/jobs/crawl", {
-        search: data?.roles[0],
-        location: data?.locations[0],
-      });
+      const result = await api.post<Result<string>>("/jobs/crawl", {});
       setTask(result.data);
       setNotice("Checking job sources…");
     } catch (e) {
@@ -294,8 +298,8 @@ function MyJobs() {
             />{" "}
             Also include remote jobs open to India
           </label>
-          <button className="primary" disabled={saving || !loadedTarget}>
-            {saving ? "Saving…" : "Show my matches"}
+          <button className="primary" disabled={saving || starting || !!task || !loadedTarget}>
+            {task || starting ? "Checking sources…" : saving ? "Saving…" : "Show my matches"}
           </button>
         </div>
       </form>
@@ -339,14 +343,39 @@ function MyJobs() {
           {report?.state !== "demo" && (
             <button
               className="secondary"
-              disabled={starting || !!task}
-              onClick={discover}
+              disabled={saving || starting || !!task || !loadedTarget}
+              onClick={updateTarget}
             >
               <RefreshCw size={15} />
               {task ? "Refreshing…" : "Refresh sources"}
             </button>
           )}
         </div>
+        <div className="target-fields">
+          <label>Posted within
+            <select value={days} onChange={(e) => { setDays(e.target.value); setPage(1); }}>
+              <option value="">Any time, including undated</option>
+              <option value="1">Last 24 hours</option>
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+          </label>
+          <label>Sort openings
+            <select value={order} onChange={(e) => { setOrder(e.target.value); setPage(1); }}>
+              <option value="recommended">Recent, then skill fit</option>
+              <option value="newest">Newest first</option>
+            </select>
+          </label>
+        </div>
+        {(data?.resume || skillsOnly) && (
+          <label>
+            <input type="checkbox" checked={skillsOnly} onChange={(e) => {
+              setSkillsOnly(e.target.checked);
+              setPage(1);
+            }} /> Only show openings mentioning at least one of my résumé skills
+          </label>
+        )}
+        {days && <p className="muted">Only listings with a publication date are included.</p>}
         {!loading && data && !data.items.length && (
           <div className="empty-state">
             <h3>
@@ -354,9 +383,10 @@ function MyJobs() {
                 ? "No openings match this target yet"
                 : "No current openings in the catalogue yet"}
             </h3>
+            {days && <button className="secondary" onClick={() => { setPage(1); setDays(""); }}>Show all dates</button>}
             <p>
               {data.inventory
-                ? "Try removing a role or city, or include India-eligible remote work."
+                ? skillsOnly ? "Turn off the skill filter to include listings with incomplete descriptions." : "Try removing a role or city, or include India-eligible remote work."
                 : "Refresh sources to check employer boards."}
             </p>
           </div>
@@ -384,14 +414,17 @@ function MyJobs() {
                 </button>
               </div>
               <p className="match-reason">{job.reason}</p>
-              <footer>
+              {job.other_skills.length > 0 && <p>Other skills mentioned · {job.other_skills.join(", ")}</p>}
+              {job.limited_detail && <p>Limited details. Check eligibility on the original listing.</p>}
+              <footer style={{ flexWrap: "wrap", gap: 12 }}>
                 <span>
-                  {job.source}
+                  {job.source} · {job.posted_at ? "Posted " + new Date(job.posted_at).toLocaleDateString("en-IN") : "Posting date unknown"}
                   {job.checked_at
                     ? " · Last seen " +
                       new Date(job.checked_at).toLocaleDateString()
                     : ""}
                 </span>
+                {job.apply_url && <a className="details-link" href={job.apply_url} target="_blank" rel="noopener noreferrer">Apply on source ↗</a>}
                 <Link className="details-link" href={"/jobs/" + job.id}>
                   View opening
                 </Link>

@@ -18,6 +18,14 @@ class Settings(BaseSettings):
         "razorpaysoftwareprivatelimited": "Razorpay", "canonical": "Canonical", "rubrik": "Rubrik",
         "doordashindia": "DoorDash India", "redwoodsoftware": "Redwood Software",
         "globalhealthcareexchangeinc": "GHX", "yext": "Yext", "fanaticscommerce": "Fanatics Commerce",
+        "deliveroo": "Deliveroo", "coherehealth": "Cohere Health", "zscaler": "Zscaler",
+        "mongodb": "MongoDB", "twilio": "Twilio", "stripe": "Stripe",
+        "databricks": "Databricks", "hackerrank": "HackerRank", "gitlab": "GitLab",
+        "netskope": "Netskope", "fivetran": "Fivetran", "elastic": "Elastic",
+        "newrelic": "New Relic", "purestorage": "Pure Storage",
+        "groww": "Groww", "mixpanel": "Mixpanel", "okta": "Okta",
+        "toast": "Toast", "coinbase": "Coinbase", "airbnb": "Airbnb",
+        "coursera": "Coursera", "zenoti": "Zenoti", "tide": "Tide",
     }
     SECRET_KEY: str = "your-super-secret-key-that-should-be-changed"
 

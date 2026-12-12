@@ -36,7 +36,7 @@ class LinkedInConnector(BaseJobConnector):
             
         loc = location if location else "India"
         
-        url = f"https://www.linkedin.com/jobs/search/?keywords={urllib.parse.quote(query)}&location={urllib.parse.quote(loc)}"
+        url = f"https://www.linkedin.com/jobs/search/?keywords={urllib.parse.quote(query)}&location={urllib.parse.quote(loc)}&sortBy=DD&f_TPR=r604800"
         
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -79,7 +79,9 @@ class LinkedInConnector(BaseJobConnector):
                     # Extract Job ID from URL if possible (e.g. ...-1234567890?...)
                     job_id = link.split('-')[-1] if '-' in link else link
                     
+                    posted = card.find("time", datetime=True)
                     yield {
+                        "date": posted.get("datetime") if posted else None,
                         "id": job_id,
                         "title": title,
                         "company": company,

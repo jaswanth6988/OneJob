@@ -39,6 +39,9 @@ with sync_playwright() as browser_api:
     page.get_by_label("City or country").fill("Hyderabad")
     page.get_by_role("button", name="Show my matches").click()
     expect(page.get_by_text("Search preferences saved.")).to_be_visible()
+    page.get_by_label("Sort openings").select_option("newest")
+    page.get_by_label("Posted within").select_option("7")
+    page.get_by_role("button", name="Show all dates").click()
     page.get_by_text("Find and compare jobs from LinkedIn or Naukri").click()
     assert "Hyderabad" in page.get_by_role("link",name="LinkedIn").get_attribute("href")
     assert "software-engineer-jobs-in-hyderabad" in page.get_by_role("link",name="Naukri").get_attribute("href")
@@ -96,6 +99,18 @@ with sync_playwright() as browser_api:
     expect(page.get_by_label("City or country")).to_have_value("Hyderabad")
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # Simulate the queue contract without starting live imports or submitting applications.
+    if os.getenv("ONEJOB_TEST_TRACK") != "1":
+        page.route("**/api/jobs/discovery/latest", lambda route: route.fulfill(
+            json={"data": {"state": "never", "sources": []}}))
+        page.route("**/api/jobs/crawl", lambda route: route.fulfill(json={"data": "test-task"}))
+        page.route("**/api/jobs/crawl/status/test-task", lambda route: route.fulfill(
+            json={"data": "PARTIAL"}))
+        page.reload()
+        expect(page.get_by_text("awaiting first import", exact=False)).to_be_attached()
+        page.get_by_role("button", name="Show my matches").click()
+        expect(page.get_by_text("Some sources refreshed.", exact=False)).to_be_visible()
+        expect(page.locator(".student-jobs article.job-card").first).to_be_visible()
     browser.close()
     print(
         "Browser journey passed: signup, upload, target, shortlist, bookmark, detail, chat, sign-out, sign-in and mobile layout."
