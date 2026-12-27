@@ -144,6 +144,7 @@ export default function ResumesPage() {
                   <Eye className="h-3.5 w-3.5" />
                   View
                 </Button>
+                <Link className="text-sm text-sky-300" href={"/jobs?resume=" + (resume._id || resume.id)}>Match jobs</Link>
                 <div className="flex gap-1">
                   <Button
                     variant="ghost"

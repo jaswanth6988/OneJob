@@ -62,7 +62,7 @@ const values = (input: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-function MyJobs() {
+function MyJobs({ resumeId }: { resumeId: string }) {
   const [target, setTarget] = useState<Target>({
     role: "",
     location: "",
@@ -93,7 +93,7 @@ function MyJobs() {
     setLoading(true);
     setError("");
     api
-      .get<Result<Shortlist>>(`/jobs/shortlist?page=${page}&min_skills=${minSkills}${batch ? "&batch=" + batch : ""}&order=${order}${days ? "&posted_days=" + days : ""}`)
+      .get<Result<Shortlist>>(`/jobs/shortlist?${resumeId ? "resume_id=" + encodeURIComponent(resumeId) + "&" : ""}page=${page}&min_skills=${minSkills}${batch ? "&batch=" + batch : ""}&order=${order}${days ? "&posted_days=" + days : ""}`)
       .then(({ data: result }) => {
         if (!active) return;
         setData(result);
@@ -245,6 +245,7 @@ function MyJobs() {
               : "Choose a target to start. Upload a résumé to rank openings by your skills."}
           </p>
         </div>
+        {resumeId && <Link className="secondary" href="/jobs">Use latest résumé</Link>}
         <Link className="secondary" href="/resumes">
           My résumés
         </Link>
@@ -324,7 +325,7 @@ function MyJobs() {
           </button>
         </p>
       )}
-      {data && <BoardSearch roles={data.roles} locations={data.locations}/>}
+      {data && <BoardSearch resumeId={resumeId} roles={data.roles} locations={data.locations}/>}
       <section aria-label="Matching openings">
         <div className="results-toolbar">
           <div>
@@ -517,7 +518,8 @@ function MyJobs() {
 }
 function JobsRoute() {
   const query = useSearchParams();
-  return query.size ? <JobCatalogue /> : <MyJobs />;
+  const resumeId = query.get("resume") || "";
+  return query.size && !resumeId ? <JobCatalogue /> : <MyJobs key={resumeId} resumeId={resumeId} />;
 }
 export default function JobsPage() {
   return (

@@ -109,6 +109,12 @@ async def test_upload_to_recommendations_chat_and_tracker(
     assert "Python" in matches[0]["reason"]
     matched = await client.get("/api/jobs/shortlist?skills_only=true", headers=h)
     assert [row["title"] for row in matched.json()["data"]["items"]] == ["Junior Software Engineer"]
+    resume_id = response.json()["data"].get("_id") or response.json()["data"]["id"]
+    selected = f"/api/jobs/shortlist?resume_id={resume_id}"
+    assert (await client.get(selected, headers=h)).json()["data"]["items"] == matches
+    assert (await client.get(selected, headers=other)).status_code == 404
+    private = dict(listing, resume_id=resume_id)
+    assert (await client.post("/api/jobs/compare", headers=other, json=private)).status_code == 404
     strict = await client.get("/api/jobs/shortlist?batch=2026&min_skills=2", headers=h)
     assert [j["title"] for j in strict.json()["data"]["items"]] == ["Junior Software Engineer"]
     assert strict.json()["data"]["items"][0]["skill_count"] == 2

@@ -49,10 +49,16 @@ async def chat(
         places = re.search(r"\bin\s+([A-Za-z][A-Za-z -]{1,35}?)(?=[?.,!]|$|\s+(?:for|with|that|and|or|as)\b)", message, re.I)
         if not city and places:
             city = places[1].strip()
-        role = next((r for r in ("data engineer", "data analyst", "software engineer", "security", "frontend", "backend", "data", "software", "AI") if contains(message, r)), None)
+        role = next((r for r in ("data engineer", "data analyst", "machine learning", "full stack", "full-stack", "backend", "frontend", "Python", "Java", "React", "software engineer", "security", "data", "software", "AI") if contains(message, r)), None)
         band = "intern" if re.search(r"\binternships?\b", message, re.I) else "fresher" if re.search(r"fresher|no (?:prior )?experience", message, re.I) else "early" if re.search(r"graduate|entry.level|junior|0[-–]2", message, re.I) else None
-        result = await shortlist(current_user, role=role, location=city, experience=band, page_size=5)
+        from backend.services.eligibility import graduation_years
+        years = graduation_years(message)
+        batch = years[0] if len(years) == 1 else None
+        result = await shortlist(current_user, role=role, location=city, experience=band,
+                                 page_size=5, batch=batch)
         target = ", ".join(result["roles"] + result["locations"]) or "your saved target"
+        if batch:
+            target += f" (explicit {batch} batch mentions)"
         reply = (f'{result["total"]} matching openings for {target}. Showing the highest-ranked first.'
                  if result["total"] else f'No matching openings for {target} in the current catalogue. You can change your target or refresh discovery in Find jobs.')
         return APIResponse(data={"reply": reply, "openings": result["items"]})

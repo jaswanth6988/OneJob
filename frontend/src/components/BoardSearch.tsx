@@ -2,12 +2,12 @@
 import { FormEvent, useState } from "react";
 import { api } from "@/lib/api";
 
-type Comparison = {level:string; shared:string[]; other:string[]; resume:string; minimum:number|null};
+type Comparison = {batches:number[]; level:string; shared:string[]; other:string[]; resume:string; minimum:number|null};
 function slug(value:string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
 }
 
-export default function BoardSearch({roles,locations}:{roles:string[];locations:string[]}) {
+export default function BoardSearch({roles,locations,resumeId}:{resumeId?:string;roles:string[];locations:string[]}) {
   const role=roles[0]||"graduate";
   const city=locations[0]||"India";
   const linkedin=new URLSearchParams({keywords:role,location:city,sortBy:"DD",f_TPR:"r604800"});
@@ -20,7 +20,7 @@ export default function BoardSearch({roles,locations}:{roles:string[];locations:
     const fields=new FormData(event.currentTarget);
     setBusy(true); setMessage(""); setResult(null);
     try {
-      const response=await api.post<{data:Comparison}>("/jobs/compare",Object.fromEntries(fields));
+      const response=await api.post<{data:Comparison}>("/jobs/compare",{...Object.fromEntries(fields),resume_id:resumeId || undefined});
       setResult(response.data);
     } catch(error) {
       setMessage(error instanceof Error?error.message:"Unable to compare. Try again.");
@@ -43,6 +43,7 @@ export default function BoardSearch({roles,locations}:{roles:string[];locations:
     {message&&<p role="alert" className="notice">{message}</p>}
     {result&&<div role="status" className="mt-4 grid gap-2">
       <strong>{result.level}{result.minimum!==null?" · Minimum mentioned: "+result.minimum+" years":""}</strong>
+      <p>Graduation years mentioned · {result.batches?.join(", ") || "Unspecified"}</p>
       <p>Skills also found in {result.resume} · {result.shared.join(", ")||"No shared skills detected"}</p>
       <p>Other skills mentioned · {result.other.join(", ")||"None detected"}</p>
       <p className="muted">Review the full requirements and apply on the original job board.</p>

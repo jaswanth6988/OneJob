@@ -12,6 +12,7 @@ from backend.services.eligibility import (
     INTERN,
     UNKNOWN,
     VERSION,
+    profile_skills,
     enrich,
 )
 from backend.services.job_filters import build_job_filters
@@ -28,6 +29,18 @@ EXPERIENCE_OPTIONS = {
 }
 
 
+async def matching_resume(user, resume_id=None):
+    from fastapi import HTTPException
+
+    query = {"user_id": user.to_ref(), "is_active": True}
+    if resume_id is not None:
+        query["_id"] = resume_id
+    resume = await Resume.find(query).sort("-created_at").first_or_none()
+    if resume_id is not None and not resume:
+        raise HTTPException(404, "Résumé unavailable. Select another résumé or use the latest one.")
+    return resume
+
+
 async def shortlist(
     user,
     role=None,
@@ -41,6 +54,7 @@ async def shortlist(
     skills_only=False,
     min_skills=0,
     batch=None,
+    resume_id=None,
 ):
     def split(value, defaults):
         return defaults if value is None else [x.strip() for x in value.split(",") if x.strip()]
@@ -49,12 +63,8 @@ async def shortlist(
     places = split(location, user.preferred_locations)
     band = experience or user.experience_target
     remote = user.include_remote_india if remote_india is None else remote_india
-    resume = (
-        await Resume.find({"user_id": user.to_ref()}, Resume.is_active == True)
-        .sort("-created_at")
-        .first_or_none()
-    )
-    skills = {s.casefold(): s for s in resume.skills} if resume else {}
+    resume = await matching_resume(user, resume_id)
+    skills = profile_skills(resume)
     total = 0
     best = []
     capacity = page * page_size
@@ -86,6 +96,11 @@ async def shortlist(
                 },
             ]
         }
+    if batch:
+        query = {"$and": [query, {"$or": [
+            {"normalized_fields.batches": batch},
+            {"eligibility_version": {"$ne": VERSION}},
+        ]}]}
     # Exclude other candidates’ scores and large fields from the ranking cursor.
     collection = JobPosting.get_motor_collection()
     fields = {"user_matches": 0, "match_result": 0, "tags": 0}
@@ -119,7 +134,8 @@ async def shortlist(
             continue
         if roles and not role_matches(job.title, roles):
             continue
-        shared = sorted({skills[k.casefold()] for k in job.skills_required if k.casefold() in skills})
+        mentions = {k.strip().casefold(): k.strip() for k in job.skills_required if k.strip()}
+        shared = sorted(skills[key] for key in mentions.keys() & skills.keys())
         if len(shared) < max(min_skills, int(skills_only)):
             continue
         minimum = job.normalized_fields.get("minimum_years")
@@ -135,7 +151,7 @@ async def shortlist(
             reasons.append(loc)
         if shared:
             reasons.append("Résumé skills: " + ", ".join(shared[:5]))
-        mentioned = len({skill.casefold() for skill in job.skills_required})
+        mentioned = len(mentions)
         item = {
             "batches": batches,
             "skill_count": mentioned,
@@ -152,7 +168,7 @@ async def shortlist(
             "posted_at": posted,
             "apply_url": None if job.is_demo else url,
             "shared_skills": shared,
-            "other_skills": sorted({k for k in job.skills_required if k.casefold() not in skills})[:8] if resume else [],
+            "other_skills": sorted(mentions[key] for key in mentions.keys() - skills.keys())[:8] if resume else [],
             "limited_detail": not job.description.strip() or job.description.startswith("View full description on LinkedIn"),
         }
         total += 1

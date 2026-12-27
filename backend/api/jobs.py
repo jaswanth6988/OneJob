@@ -81,23 +81,25 @@ async def list_jobs(
 
 class ListingText(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+    resume_id: Optional[PydanticObjectId] = None
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1, max_length=30000)
 
 
 @router.post("/compare", response_model=APIResponse[dict])
 async def compare_listing(listing: ListingText, current_user: UserProfile = Depends(get_current_user)):
-    from backend.models.resume import Resume
-    from backend.services.eligibility import experience_band, required_years, skills_in, plain_text
-    resume = await Resume.find({"user_id": current_user.to_ref()}, Resume.is_active == True).sort("-created_at").first_or_none()
+    from backend.services.recommendations import matching_resume
+    from backend.services.eligibility import experience_band, required_years, skills_in, plain_text, graduation_years, profile_skills
+    resume = await matching_resume(current_user, listing.resume_id)
     if not resume:
         raise HTTPException(422, "Upload a résumé before comparing an opening.")
     text = plain_text(listing.description)
     skills = skills_in(listing.title + " " + text)
-    known = {skill.casefold() for skill in resume.skills}
+    known = profile_skills(resume)
     return APIResponse(data={
         "resume": resume.title,
         "level": experience_band(listing.title, text),
+        "batches": graduation_years(listing.title + " " + text),
         "minimum": required_years(listing.title, text),
         "shared": [skill for skill in skills if skill.casefold() in known],
         "other": [skill for skill in skills if skill.casefold() not in known],
@@ -111,6 +113,7 @@ async def get_shortlist(
     experience: Optional[Literal["early", "fresher", "intern", "experienced", "unknown", "any"]] = None,
     posted_days: Optional[int] = Query(None, ge=1, le=90),
     skills_only: bool = False,
+    resume_id: Optional[PydanticObjectId] = None,
     batch: Optional[int] = Query(None, ge=2000, le=2099),
     min_skills: int = Query(0, ge=0, le=10),
     order: Literal["recommended", "newest"] = "recommended",
@@ -121,6 +124,7 @@ async def get_shortlist(
     return APIResponse(data=await shortlist(
         current_user, role, location, experience, remote_india, page, page_size,
         posted_days=posted_days, order=order, skills_only=skills_only, min_skills=min_skills, batch=batch,
+        resume_id=resume_id,
     ))
 
 

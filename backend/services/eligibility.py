@@ -3,7 +3,7 @@
 import re
 from html import unescape
 
-VERSION = 4
+VERSION = 5
 
 EARLY = "Fresher / 0–2 years"
 EXPERIENCED = "Experienced"
@@ -92,6 +92,14 @@ def skills_in(text):
     return found
 
 
+def profile_skills(resume):
+    """Respect the candidate’s saved list, including manual corrections."""
+    if not resume:
+        return {}
+    labels = resume.skills
+    return {s.strip().casefold(): s.strip() for s in labels if s.strip()}
+
+
 def plain_text(value):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(value or ""))).strip()
 
@@ -124,8 +132,16 @@ FRESH = re.compile(
 )
 
 
+NO_FRESHERS = re.compile(
+    r"\b(?:no freshers?|freshers? (?:are )?not (?:eligible|allowed|accepted)|experienced candidates only)\b",
+    re.I,
+)
+
+
 def experience_band(title, description, supplied=""):
     minimum = required_years(title, description)
+    if NO_FRESHERS.search((title or "") + " " + plain_text(description)):
+        return EXPERIENCED
     if (minimum is not None and minimum > 2) or re.search(SENIOR, YEARS.sub("", title), re.I) or (
         supplied == EXPERIENCED or re.search(SENIOR, supplied or "", re.I)
     ):
@@ -177,26 +193,32 @@ def graduation_years(text):
         context = text[max(0, match.start() - 20):match.start()]
         if re.search(r"\b(?:except|excluding|exclude|not)\s*$", context, re.I):
             continue
+        if re.match(r"\s+(?:are\s+)?(?:not eligible|excluded|cannot apply)\b", text[match.end():], re.I):
+            continue
         years.update(int(y) for y in re.findall(r"20\d{2}", match[1] or match[2]))
     return sorted(years)
 
 
 def enrich(job):
+    # A source link is not a skill or a job requirement.
+    description = job.description
+    if description.startswith("View full description on LinkedIn"):
+        description = ""
     job.seniority_level = experience_band(
-        job.title, job.description, job.seniority_level
+        job.title, description, job.seniority_level
     )
     job.skills_required = list(
         dict.fromkeys(
             [
                 *job.skills_required,
-                *skills_in(job.title + " " + plain_text(job.description)),
+                *skills_in(job.title + " " + plain_text(description)),
             ]
         )
     )
-    job.normalized_fields["minimum_years"] = required_years(job.title, job.description)
+    job.normalized_fields["minimum_years"] = required_years(job.title, description)
     job.normalized_fields["freshers"] = bool(re.search(
         r"\b(?:freshers?|graduate|intern(?:ship)?|trainee)\b", job.title, re.I)
-        or FRESH.search(plain_text(job.description)))
-    job.normalized_fields["batches"] = graduation_years(job.title + " " + job.description)
+        or FRESH.search(plain_text(description)))
+    job.normalized_fields["batches"] = graduation_years(job.title + " " + description)
     job.eligibility_version = VERSION
     return job

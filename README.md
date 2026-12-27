@@ -23,7 +23,7 @@ Open [OneJob](http://localhost:3000). The web server proxies API requests to Fas
 ## The candidate journey
 
 1. Create an account and open **My resumes**. Upload a text-based PDF or DOCX up to 10 MB. Review the extracted text and skills. Scanned files without readable text need a text export.
-2. Choose **Find jobs for this résumé**. Enter your target roles and locations, choose an experience level, then select **Show my matches**. New accounts start with India and fresher / 0–2 years. Multiple roles or cities can be separated by commas. The most recently uploaded active résumé supplies the ranking skills.
+2. Choose **Find jobs for this résumé**. Enter your target roles and locations, choose an experience level, then select **Show my matches**. New accounts start with India and fresher / 0–2 years. Multiple roles or cities can be separated by commas. By default the latest active résumé supplies the ranking skills. To choose a version, open **My resumes → Match jobs** on its card. That selection applies to this shortlist and its external listing comparison. Career chat still uses the latest active résumé.
 3. Review the company, opening, source and reasons. India-eligible remote jobs can be included explicitly alongside a city. Roles with insufficient experience evidence are available under **Experience unspecified**. **Browse all openings** exposes advanced filters and saved searches.
 4. Use the bookmark to shortlist an opening. Career chat can retrieve the same openings for your saved target. A question can also name a supported role or a city.
 5. Open an employer application and complete it on the destination site. When finished, use **I submitted this application** to record your own confirmation. The tracker labels self-reports, previews, confirmed automated submissions and uncertain attempts separately.
@@ -79,6 +79,26 @@ python -m pytest -q tests/test_application_browser.py
 
 ## External boards and maps
 
-In Find jobs, expand **Find and compare jobs from LinkedIn or Naukri**. The links use the first saved role and location. Complete login or CAPTCHA on the original board. Paste the title and requirements to compare them with the latest active résumé. This comparison runs on the OneJob backend without storing the listing or calling an AI provider. It highlights skill mentions and experience signals. Check the original requirements before applying.
+In Find jobs, expand **Find and compare jobs from LinkedIn or Naukri**. The links use the first saved role and location. Complete login or CAPTCHA on the original board. Paste the title and requirements to compare them with the selected résumé. This comparison runs on the OneJob backend without storing the listing or calling an AI provider. It highlights skill mentions and experience signals. Check the original requirements before applying.
 
 Employer details include a Google Maps search for a named company and advertised location. Remote-only and demo openings omit the map. To enable the optional in-page map, set a browser key restricted to your site and the Maps Embed API in NEXT_PUBLIC_GOOGLE_MAPS_KEY before building the frontend. Compose reads it from the root .env. The iframe loads when the candidate asks to show it.
+
+## Checking match quality
+
+The recommended order uses the number of distinct shared skills divided by the number
+of distinct skills detected on the listing plus two. The adjustment reduces the advantage
+of very short descriptions. Ties favour more shared skills, a local match and then
+recency. Choose **Newest first** to prioritise publication date. A skill mention
+does not establish proficiency or indicate that an employer requires it.
+
+**Graduation year** requires explicit batch wording. It can miss openings that accept
+all graduates. **Shared résumé skills** requires a minimum overlap and may hide
+incomplete LinkedIn listings. Clear result filters before widening your target.
+Check fees, degree, exclusions, dates and application status on the original source.
+
+Run the pure regression checks with
+`python -m unittest backend.tests.test_matching_rules`. For a release evaluation,
+have candidates independently label a fresh pool of listings for their target and
+résumé before viewing rankings. Track precision at ten, recall over the labelled pool,
+empty searches, stale links and missed seniority requirements separately by role.
+Passing the regression suite does not establish a production accuracy percentage.

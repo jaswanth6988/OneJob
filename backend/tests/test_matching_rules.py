@@ -9,6 +9,7 @@ from backend.services.matching import location_fit, role_matches, skill_fit
 class MatchingRules(unittest.TestCase):
     def test_level(self):
         for title, body, expected in [
+            ("Associate Developer", "Freshers not eligible", EXPERIENCED),
             ("SWE III", "Freshers welcome", EXPERIENCED),
             ("Associate Developer", "4+ YOE", EXPERIENCED),
             ("Junior Analyst", "3+ years in Python", EXPERIENCED),
@@ -26,6 +27,7 @@ class MatchingRules(unittest.TestCase):
 
     def test_roles(self):
         for role, title, expected in [
+            ("Software Engineer", "Software QA Engineer", False),
             ("Software Engineer", "Software Sales Executive", False),
             ("Software Engineer", "Software Engineer Recruiter", False),
             ("Software Engineer", "Graduate Developer", True),
@@ -57,6 +59,7 @@ class MatchingRules(unittest.TestCase):
 
     def test_explicit_batches(self):
         for text, expected in [
+            ("2026 graduates are not eligible", []),
             ("Posted 26 December 2026", []),
             ("Exceller 2026-27", []),
             ("Batch of 2025, 2026 and 2027", [2025, 2026, 2027]),
