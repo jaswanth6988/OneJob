@@ -28,6 +28,11 @@ class MatchingRules(unittest.TestCase):
     def test_roles(self):
         for role, title, expected in [
             ("Software Engineer", "Software QA Engineer", False),
+            ("Software Engineer", "Software Engineer - Test", False),
+            ("Software Engineer", "Software Tester", False),
+            ("Software Engineer", "UI Engineer", True),
+            ("Software Engineer", "Junior Dotnet Engineer", True),
+            ("Software Engineer", "Consultant - Java & Spring Boot Development", True),
             ("Software Engineer", "Software Sales Executive", False),
             ("Software Engineer", "Software Engineer Recruiter", False),
             ("Software Engineer", "Graduate Developer", True),

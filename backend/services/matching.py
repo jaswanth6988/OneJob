@@ -5,7 +5,8 @@ from backend.services.eligibility import contains, indian_location, location_ter
 
 FAMILIES = {
     "software": ("software", "developer", "sde", "swe", "backend", "frontend",
-                 "fullstack", "programmer", "application engineer", "sw engineer"),
+                 "fullstack", "programmer", "application engineer", "sw engineer",
+                 "ui engineer", "dotnet engineer", ".net engineer", "spring boot development"),
     "data": ("data", "analytics", "business intelligence", "power bi"),
     "security": ("security", "soc", "cybersecurity", "infosec"),
     "ai": ("ai", "ml", "machine learning", "artificial intelligence", "genai", "llm"),
@@ -44,7 +45,7 @@ def role_matches(title, requested):
         if NON_DEV.search(title) and not NON_DEV.search(role):
             continue
         if terms in (["software"], ["software", "engineer"], ["software", "developer"], ["sde"], ["swe"]):
-            if re.search(r"\b(?:qa|testing|quality assurance|test engineer|in test|support|help desk)\b", title):
+            if re.search(r"\b(?:qa|testers?|testing|quality assurance|test engineer|in test|engineer test|support|help desk)\b", title):
                 continue
         if contains(title, role):
             return True
