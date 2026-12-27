@@ -111,6 +111,8 @@ async def get_shortlist(
     experience: Optional[Literal["early", "fresher", "intern", "experienced", "unknown", "any"]] = None,
     posted_days: Optional[int] = Query(None, ge=1, le=90),
     skills_only: bool = False,
+    batch: Optional[int] = Query(None, ge=2000, le=2099),
+    min_skills: int = Query(0, ge=0, le=10),
     order: Literal["recommended", "newest"] = "recommended",
     remote_india: Optional[bool] = None, page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(12, ge=1, le=50), current_user: UserProfile = Depends(get_current_user)
@@ -118,7 +120,7 @@ async def get_shortlist(
     from backend.services.recommendations import shortlist
     return APIResponse(data=await shortlist(
         current_user, role, location, experience, remote_india, page, page_size,
-        posted_days=posted_days, order=order, skills_only=skills_only,
+        posted_days=posted_days, order=order, skills_only=skills_only, min_skills=min_skills, batch=batch,
     ))
 
 

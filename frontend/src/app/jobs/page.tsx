@@ -17,6 +17,9 @@ type Opening = {
   checked_at: string | null;
   apply_url: string | null;
   other_skills: string[];
+  shared_skills: string[];
+  batches: number[];
+  skill_count: number;
   limited_detail: boolean;
   posted_at: string | null;
 };
@@ -67,7 +70,9 @@ function MyJobs() {
     remote: false,
   });
   const [data, setData] = useState<Shortlist | null>(null);
-  const [skillsOnly, setSkillsOnly] = useState(false);
+  const [minSkills, setMinSkills] = useState(0);
+  const [batch, setBatch] = useState("");
+  const thisYear = new Date().getFullYear();
   const [days, setDays] = useState("");
   const [order, setOrder] = useState("recommended");
   const [page, setPage] = useState(1);
@@ -88,7 +93,7 @@ function MyJobs() {
     setLoading(true);
     setError("");
     api
-      .get<Result<Shortlist>>(`/jobs/shortlist?page=${page}&skills_only=${skillsOnly}&order=${order}${days ? "&posted_days=" + days : ""}`)
+      .get<Result<Shortlist>>(`/jobs/shortlist?page=${page}&min_skills=${minSkills}${batch ? "&batch=" + batch : ""}&order=${order}${days ? "&posted_days=" + days : ""}`)
       .then(({ data: result }) => {
         if (!active) return;
         setData(result);
@@ -111,7 +116,7 @@ function MyJobs() {
     return () => {
       active = false;
     };
-  }, [page, refresh, days, order, skillsOnly]);
+  }, [page, refresh, days, order, minSkills, batch]);
 
   useEffect(() => {
     let active = true;
@@ -323,7 +328,7 @@ function MyJobs() {
       <section aria-label="Matching openings">
         <div className="results-toolbar">
           <div>
-            <h2>
+            <h2 aria-live="polite">
               {loading
                 ? "Finding matches…"
                 : data
@@ -362,18 +367,32 @@ function MyJobs() {
           </label>
           <label>Sort openings
             <select value={order} onChange={(e) => { setOrder(e.target.value); setPage(1); }}>
-              <option value="recommended">Recent, then skill fit</option>
+              <option value="recommended">Skill fit, then recency</option>
               <option value="newest">Newest first</option>
             </select>
           </label>
-        </div>
-        {(data?.resume || skillsOnly) && (
-          <label>
-            <input type="checkbox" checked={skillsOnly} onChange={(e) => {
-              setSkillsOnly(e.target.checked);
-              setPage(1);
-            }} /> Only show openings mentioning at least one of my résumé skills
+          <label>Graduation year
+            <select value={batch} onChange={(e) => { setBatch(e.target.value); setPage(1); }}>
+              <option value="">All, including unspecified</option>
+              {[1, 0, -1, -2, -3, -4, -5].map(offset => (
+                <option key={offset} value={thisYear + offset}>{thisYear + offset} explicitly mentioned</option>
+              ))}
+            </select>
           </label>
+          {(data?.resume || minSkills > 0) && (
+            <label>Shared résumé skills
+              <select value={minSkills} onChange={(e) => { setMinSkills(Number(e.target.value)); setPage(1); }}>
+                <option value={0}>Any overlap, including none</option>
+                {[1, 2, 3, 5].map(n => <option key={n} value={n}>At least {n}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        {batch && <p className="muted">Showing explicit batch mentions only. Check degree, exclusions and fees with the employer.</p>}
+        {(batch || minSkills > 0 || days) && (
+          <button className="secondary" onClick={() => {
+            setBatch(""); setMinSkills(0); setDays(""); setPage(1);
+          }}>Clear result filters</button>
         )}
         {days && <p className="muted">Only listings with a publication date are included.</p>}
         {!loading && data && !data.items.length && (
@@ -386,7 +405,7 @@ function MyJobs() {
             {days && <button className="secondary" onClick={() => { setPage(1); setDays(""); }}>Show all dates</button>}
             <p>
               {data.inventory
-                ? skillsOnly ? "Turn off the skill filter to include listings with incomplete descriptions." : "Try removing a role or city, or include India-eligible remote work."
+                ? (minSkills || batch || days) ? "Clear result filters to include jobs with incomplete information." : "Try removing a role or city, or include India-eligible remote work."
                 : "Refresh sources to check employer boards."}
             </p>
           </div>
@@ -414,6 +433,10 @@ function MyJobs() {
                 </button>
               </div>
               <p className="match-reason">{job.reason}</p>
+              {!!job.batches?.length && <p>Graduation years mentioned · {job.batches.join(", ")}</p>}
+              {data?.resume && job.skill_count > 0 && (
+                <p className="muted">{job.shared_skills.length} of {job.skill_count} detected skills on your résumé</p>
+              )}
               {job.other_skills.length > 0 && <p>Other skills mentioned · {job.other_skills.join(", ")}</p>}
               {job.limited_detail && <p>Limited details. Check eligibility on the original listing.</p>}
               <footer style={{ flexWrap: "wrap", gap: 12 }}>

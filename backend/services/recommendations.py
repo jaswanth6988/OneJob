@@ -1,6 +1,5 @@
 """One eligibility and ranking path for the shortlist and career chat."""
 
-import re
 import heapq
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -12,28 +11,13 @@ from backend.services.eligibility import (
     EXPERIENCED,
     INTERN,
     UNKNOWN,
-    contains,
+    VERSION,
     enrich,
-    indian_location,
-    location_terms,
 )
 from backend.services.job_filters import build_job_filters
 
-ROLE_ALIASES = {
-    "software": (
-        "software",
-        "developer",
-        "sde",
-        "backend",
-        "back end",
-        "frontend",
-        "full stack",
-        "fullstack",
-    ),
-    "data": ("data", "analytics", "business intelligence", "power bi"),
-    "security": ("security", "soc", "cybersecurity"),
-    "ai": ("ai", "machine learning", "artificial intelligence", "ml"),
-}
+from backend.services.matching import location_fit, role_matches, skill_fit
+
 EXPERIENCE_OPTIONS = {
     "fresher": (EARLY, INTERN),
     "early": (EARLY, INTERN),
@@ -42,27 +26,6 @@ EXPERIENCE_OPTIONS = {
     "unknown": (UNKNOWN,),
     "any": None,
 }
-
-
-def role_matches(title, requested):
-    for role in requested:
-        if contains(title, role):
-            return True
-        # Expand family names only. A specific role such as "data engineer"
-        # should not automatically include unrelated roles in the same family.
-        terms = re.findall(r"[\w+#.]+", role.lower())
-        terms = [
-            t
-            for t in terms
-            if t not in {"junior", "associate", "graduate", "fresher", "entry", "level"}
-        ]
-        if terms in (["software", "engineer"], ["software", "engineering"]):
-            terms = ["software"]
-        if terms and all(
-            any(contains(title, a) for a in ROLE_ALIASES.get(t, (t,))) for t in terms
-        ):
-            return True
-    return False
 
 
 async def shortlist(
@@ -76,11 +39,14 @@ async def shortlist(
     posted_days=None,
     order="recommended",
     skills_only=False,
+    min_skills=0,
+    batch=None,
 ):
-    roles = [role] if role else user.preferred_roles if role is None else []
-    places = (
-        [location] if location else user.preferred_locations if location is None else []
-    )
+    def split(value, defaults):
+        return defaults if value is None else [x.strip() for x in value.split(",") if x.strip()]
+
+    roles = split(role, user.preferred_roles)
+    places = split(location, user.preferred_locations)
     band = experience or user.experience_target
     remote = user.include_remote_india if remote_india is None else remote_india
     resume = (
@@ -115,7 +81,7 @@ async def shortlist(
                 {
                     "$or": [
                         {"seniority_level": {"$in": list(bands)}},
-                        {"eligibility_version": {"$ne": 3}},
+                        {"eligibility_version": {"$ne": VERSION}},
                     ]
                 },
             ]
@@ -125,8 +91,11 @@ async def shortlist(
     fields = {"user_matches": 0, "match_result": 0, "tags": 0}
     async for row in collection.find(query, fields):
         job = JobPosting.model_validate(row)
-        if job.eligibility_version != 3:
+        if job.eligibility_version != VERSION:
             enrich(job)
+        batches = job.normalized_fields.get("batches", [])
+        if batch and batch not in batches:
+            continue
         url = job.apply_url or job.url
         if job.id in applied_ids or url in applied_urls:
             continue
@@ -145,24 +114,13 @@ async def shortlist(
         loc = job.location or ""
         if bands and job.seniority_level not in bands:
             continue
-        local = any(
-            any(contains(loc, t) for t in location_terms(place)) for place in places
-        )
-        if any(place.casefold() == "india" for place in places):
-            local = local or indian_location(loc)
-        remote_ok = job.remote_type == "REMOTE" and (
-            indian_location(loc) or contains(loc, "worldwide")
-        )
-        if re.search(r"(?:except|excluding|outside)\s+(?:of\s+)?india", loc, re.I):
-            remote_ok = False
-            if any(p.casefold() == "india" for p in places):
-                local = False
-        if places and not (local or (remote and remote_ok)):
+        eligible, local = location_fit(loc, places, job.remote_type == "REMOTE", remote)
+        if not eligible:
             continue
         if roles and not role_matches(job.title, roles):
             continue
         shared = sorted({skills[k.casefold()] for k in job.skills_required if k.casefold() in skills})
-        if skills_only and not shared:
+        if len(shared) < max(min_skills, int(skills_only)):
             continue
         minimum = job.normalized_fields.get("minimum_years")
         if band == "fresher" and ((minimum or 0) > 0 or
@@ -177,7 +135,11 @@ async def shortlist(
             reasons.append(loc)
         if shared:
             reasons.append("Résumé skills: " + ", ".join(shared[:5]))
+        mentioned = len({skill.casefold() for skill in job.skills_required})
         item = {
+            "batches": batches,
+            "skill_count": mentioned,
+            "minimum_years": minimum,
             "id": str(job.id),
             "title": job.title,
             "company": job.company,
@@ -197,8 +159,8 @@ async def shortlist(
         # Rechecking an old listing never advances its publication date.
         timestamp = posted.timestamp() if posted else 0
         freshness = sum(posted >= cutoff for cutoff in cutoffs) if posted else 0
-        fit = (bool(shared), len(shared), int(local))
-        rank = ((timestamp, *fit) if order == "newest" else (freshness, *fit, timestamp))
+        fit = (skill_fit(len(shared), mentioned), len(shared), int(local))
+        rank = ((timestamp, *fit) if order == "newest" else (*fit, freshness, timestamp))
         rank += (job.discovered_at.timestamp(), str(job.id))
         if len(best) < capacity:
             heapq.heappush(best, (rank, item))

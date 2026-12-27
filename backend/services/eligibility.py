@@ -3,6 +3,8 @@
 import re
 from html import unescape
 
+VERSION = 4
+
 EARLY = "Fresher / 0–2 years"
 EXPERIENCED = "Experienced"
 UNKNOWN = "Experience unspecified"
@@ -10,6 +12,11 @@ INTERN = "Internship"
 LEVELS = (EARLY, INTERN, EXPERIENCED, UNKNOWN)
 
 CITY_ALIASES = {
+    "Visakhapatnam": ("visakhapatnam", "vizag"),
+    "Vijayawada": ("vijayawada",),
+    "Guntur": ("guntur",),
+    "Tirupati": ("tirupati",),
+    "Andhra Pradesh": ("andhra pradesh", "vizag", "visakhapatnam", "vijayawada", "guntur", "tirupati"),
     "Hyderabad": ("hyderabad", "secunderabad"),
     "Bengaluru": ("bengaluru", "bangalore"),
     "Mumbai": ("mumbai", "bombay"),
@@ -53,13 +60,15 @@ SKILLS = (
     "Networking",
     "SIEM",
     "Spring Boot", "TensorFlow", "PyTorch", "Spark", "Airflow", "Tableau", "Kotlin", "Angular", "Vue", "Django REST Framework", "Selenium", "MySQL", "Redis", "Pandas", "NumPy", "Azure DevOps",
+    "LangChain", "LangGraph", "LLM", "RAG", "pgvector", "Snowflake",
+    "Microsoft Fabric", "Terraform", "Flask", "Next.js", "REST API",
     "HTML",
     "CSS",
 )
 YEARS = re.compile(
-    r"\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b", re.I
+    r"\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?|yoe)\b", re.I
 )
-SENIOR = r"\b(senior|sr\.?|staff|principal|director|head|lead|manager|supervisor|architect|(?:analyst|developer|specialist|engineer|consultant)[- ]+(?:ii|iii|iv|[234])|sde[- ]*(?:ii|iii|[23]))\b"
+SENIOR = r"\b(senior|expert|distinguished|sr\.?|staff|principal|director|head|lead|manager|supervisor|architect|(?:analyst|developer|specialist|engineer|consultant)[- ]+(?:ii|iii|iv|v|vi|[2-9])|(?:sde|swe)[- ]*(?:ii|iii|iv|[2-9]))\b"
 ENTRY = r"\b(freshers?|graduates?|junior|jr|trainee|entry[- ]level|associate|apprentice|sde[- ]?(?:i|1)|engineer[- ]+i)\b"
 
 
@@ -68,9 +77,19 @@ def contains(text, term):
 
 
 def skills_in(text):
-    aliases = {"React": ("ReactJS", "React.js"), "Node.js": ("NodeJS", "Node JS"),
+    aliases = {"REST API": ("REST APIs", "RESTful APIs", "RESTful API"),
+               "Next.js": ("NextJS",), "LLM": ("LLMs", "large language models"),
+               "Go": ("Golang",), "React": ("ReactJS", "React.js"), "Node.js": ("NodeJS", "Node JS"),
                "Machine Learning": ("ML",), "PostgreSQL": ("Postgres",), "Power BI": ("PowerBI",)}
-    return [skill for skill in SKILLS if any(contains(text, label) for label in (skill, *aliases.get(skill, ())))]
+    found = []
+    for skill in SKILLS:
+        labels = (skill, *aliases.get(skill, ()))
+        if skill == "Go":
+            if re.search(r"\bGo\b(?![- ](?:to|live|ahead)\b)", text) or contains(text, "Golang"):
+                found.append(skill)
+        elif any(contains(text, label) for label in labels):
+            found.append(skill)
+    return found
 
 
 def plain_text(value):
@@ -84,26 +103,39 @@ def required_years(title, description):
     # Only use experience requirements. Company age or years of education are unrelated.
     for clause in re.split(r"[.;!?\n]", description):
         for m in YEARS.finditer(clause):
-            context = clause[max(0, m.start() - 70) : m.end() + 65]
-            if re.search(r"experience|minimum|required|at least", context, re.I):
+            before = clause[max(0, m.start() - 50):m.start()]
+            after = clause[m.end():m.end() + 55]
+            if re.match(r"\s*(?:of\s+)?(?:age|education|schooling|study|college|degree|old|ago|in business)\b", after, re.I):
+                continue
+            if re.search(r"\b(?:up to|at most|maximum|max)\s*:?\s*$", before, re.I):
+                continue
+            if re.search(r"\b(?:preferred|optional|nice to have|a plus)\b", after.split(",")[0], re.I):
+                continue
+            if (re.search(r"experience|minimum|required|at least|\bexp\b", before + after, re.I)
+                    or "yoe" in m[0].lower() or "+" in m[0]):
                 years.append(int(m[1]))
     return max(years) if years else None
 
 
+FRESH = re.compile(
+    r"\bfreshers?\s+(?:can apply|welcome|eligible|are welcome)|"
+    r"\bno (?:prior |previous |work )*experience (?:is )?(?:required|necessary|needed)\b",
+    re.I,
+)
+
+
 def experience_band(title, description, supplied=""):
     minimum = required_years(title, description)
-    if (minimum is not None and minimum > 2) or re.search(SENIOR, title, re.I):
+    if (minimum is not None and minimum > 2) or re.search(SENIOR, YEARS.sub("", title), re.I) or (
+        supplied == EXPERIENCED or re.search(SENIOR, supplied or "", re.I)
+    ):
         return EXPERIENCED
     if re.search(r"\bintern(?:ship)?\b", title, re.I):
         return INTERN
     if (
         minimum is not None
         or re.search(ENTRY, title, re.I)
-        or re.search(
-            r"freshers? (?:can apply|welcome)|no (?:prior )?experience required",
-            description,
-            re.I,
-        )
+        or FRESH.search(plain_text(description))
     ):
         return EARLY
     if supplied in LEVELS:
@@ -129,6 +161,26 @@ def indian_location(location):
     )
 
 
+YEAR_LIST = r"20\d{2}(?:\s*(?:,|/|&|\band\b|\bor\b)\s*(?:and\s+)?20\d{2})*"
+BATCH = re.compile(
+    rf"\b(?:batch(?:es)?|graduation year|year of (?:passing|graduation)|yop|graduated in)"
+    rf"\s*(?:of|:|-)?\s*({YEAR_LIST})\b|"
+    rf"\b({YEAR_LIST})\s+(?:batch(?:es)?|graduates?|pass[ -]?outs?)\b", re.I,
+)
+
+
+def graduation_years(text):
+    """Only extract explicit cohorts. Dates and programme names are not evidence."""
+    years = set()
+    text = plain_text(text)
+    for match in BATCH.finditer(text):
+        context = text[max(0, match.start() - 20):match.start()]
+        if re.search(r"\b(?:except|excluding|exclude|not)\s*$", context, re.I):
+            continue
+        years.update(int(y) for y in re.findall(r"20\d{2}", match[1] or match[2]))
+    return sorted(years)
+
+
 def enrich(job):
     job.seniority_level = experience_band(
         job.title, job.description, job.seniority_level
@@ -144,5 +196,7 @@ def enrich(job):
     job.normalized_fields["minimum_years"] = required_years(job.title, job.description)
     job.normalized_fields["freshers"] = bool(re.search(
         r"\b(?:freshers?|graduate|intern(?:ship)?|trainee)\b", job.title, re.I)
-        or re.search(r"freshers? (?:can apply|welcome)|no (?:prior )?experience required", job.description, re.I))
+        or FRESH.search(plain_text(job.description)))
+    job.normalized_fields["batches"] = graduation_years(job.title + " " + job.description)
+    job.eligibility_version = VERSION
     return job

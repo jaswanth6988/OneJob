@@ -43,7 +43,7 @@ async def test_upload_to_recommendations_chat_and_tracker(
     other = await account(client, "second@example.com")
     board = GreenhouseConnector("test", "Example employer")
     rows = [
-        ("Junior Software Engineer", "Hyderabad", "Python and SQL."),
+        ("Junior Software Engineer", "Hyderabad", "2026 graduates. Python and SQL."),
         (
             "Associate Software Engineer",
             "Hyderabad",
@@ -109,6 +109,13 @@ async def test_upload_to_recommendations_chat_and_tracker(
     assert "Python" in matches[0]["reason"]
     matched = await client.get("/api/jobs/shortlist?skills_only=true", headers=h)
     assert [row["title"] for row in matched.json()["data"]["items"]] == ["Junior Software Engineer"]
+    strict = await client.get("/api/jobs/shortlist?batch=2026&min_skills=2", headers=h)
+    assert [j["title"] for j in strict.json()["data"]["items"]] == ["Junior Software Engineer"]
+    assert strict.json()["data"]["items"][0]["skill_count"] == 2
+    for query in ["batch=2027", "min_skills=3"]:
+        result = await client.get("/api/jobs/shortlist?" + query, headers=h)
+        assert result.json()["data"]["total"] == 0
+    assert (await client.get("/api/jobs/shortlist?min_skills=-1", headers=h)).status_code == 422
     reply = (
         await client.post(
             "/api/chat",
